@@ -1,0 +1,37 @@
+# systemd unit for a Linux host. Not exercised on the development machine (Windows).
+#
+#   sudo useradd --system --create-home --home-dir /opt/manabot manabot
+#   sudo -u manabot git clone <repo> /opt/manabot/app
+#   sudo -u manabot python3 -m venv /opt/manabot/app/.venv
+#   sudo -u manabot /opt/manabot/app/.venv/bin/pip install -e /opt/manabot/app
+#   sudo install -m 600 -o manabot -g manabot .env /opt/manabot/app/.env
+#   sudo cp deploy/manabot.service /etc/systemd/system/ && sudo systemctl enable --now manabot
+#
+# Logs: journalctl -u manabot -f     Stop: systemctl stop manabot
+[Unit]
+Description=ManaBot - Manifold Markets trading system
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=manabot
+Group=manabot
+WorkingDirectory=/opt/manabot/app
+ExecStart=/opt/manabot/app/.venv/bin/manabot run
+Restart=on-failure
+RestartSec=30
+# The bot holds a lock on its database, so an overlapping second copy refuses to start.
+TimeoutStopSec=30
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/opt/manabot/app/data
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

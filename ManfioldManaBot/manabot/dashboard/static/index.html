@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ManaBot</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">ManaBot</div>
+    <span id="mode-badge" class="badge">...</span>
+    <span id="state-badge" class="badge hidden"></span>
+    <span id="cycle-info" class="muted small"></span>
+    <div class="spacer"></div>
+    <button id="unlock-btn" class="btn ghost" type="button">Unlock actions</button>
+    <button id="stop-btn" class="btn danger" type="button">Emergency stop</button>
+  </header>
+
+  <nav class="tabs" id="tabs" role="tablist">
+    <button type="button" role="tab" data-tab="overview" class="active">Overview</button>
+    <button type="button" role="tab" data-tab="positions">Positions</button>
+    <button type="button" role="tab" data-tab="opportunities">Opportunities <span id="pending-count" class="count hidden"></span></button>
+    <button type="button" role="tab" data-tab="performance">Performance</button>
+    <button type="button" role="tab" data-tab="research">Research</button>
+    <button type="button" role="tab" data-tab="risk">Risk</button>
+    <button type="button" role="tab" data-tab="system">System</button>
+  </nav>
+
+  <div id="banner" class="banner hidden" role="alert"></div>
+  <main id="view" aria-live="polite"></main>
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <dialog id="dialog">
+    <form method="dialog" id="dialog-form">
+      <h3 id="dialog-title"></h3>
+      <p id="dialog-text" class="muted"></p>
+      <input id="dialog-input" type="text" autocomplete="off" spellcheck="false">
+      <div class="dialog-actions">
+        <button type="button" id="dialog-cancel" class="btn ghost">Cancel</button>
+        <button type="submit" id="dialog-ok" class="btn primary">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

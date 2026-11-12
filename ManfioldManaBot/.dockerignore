@@ -1,0 +1,19 @@
+# Keep secrets, state and the legacy tree out of the build context.
+.env
+.env.*
+!.env.example
+data/
+logs/
+backend/
+frontend/
+config/
+docs/
+tests/
+.venv/
+.git/
+.github/
+.pytest_cache/
+**/__pycache__/
+*.egg-info/
+*.log
+*.md

@@ -1,0 +1,560 @@
+"""The orchestrator: wires the components together and runs the trading cycle.
+
+One cycle:
+
+1. Load the portfolio (and, in live mode, reconcile it against Manifold).
+2. Evaluate global halts and the kill switch.
+3. Scan markets; refresh eligibility, clusters and anomaly flags.
+4. Manage held positions: refresh research where stale, re-estimate, propose exits.
+5. Research the best candidates within the LLM budget (cheap screen, then deep).
+6. Estimate, size, rank; pass each proposal through the risk manager.
+7. Execute (auto mode) or queue for approval (manual mode).
+8. Snapshot the portfolio and record what happened.
+
+All state lives in SQLite, so a restart resumes from where the last cycle ended:
+positions, pending approvals, cooldowns, the kill switch and unresolved orders are
+all read back from disk, and unresolved live orders are reconciled before anything
+new is sent.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from typing import Any
+
+import httpx
+
+from .config import RUNTIME_EDITABLE, AppConfig
+from .data.engine import DataSignalEngine
+from .data.models import DataSignal
+from .db.store import Store, loads
+from .discovery.engine import DiscoveryEngine
+from .estimation.ensemble import Estimate, EstimationEngine
+from .estimation.features import PriceHistory
+from .execution.engine import LIVE_CONFIRM_KEY, ExecutionEngine, OrderResult
+from .instance import BUSY_MESSAGE, InstanceLock
+from .learning.performance import LearningEngine
+from .manifold.client import ManifoldAPIError, ManifoldClient
+from .portfolio.manager import PortfolioManager, trading_mode
+from .portfolio.state import PortfolioState
+from .research.engine import ResearchEngine
+from .research.llm import LLMGateway, LLMProvider, build_provider
+from .research.sources import SourceFetcher
+from .risk.manager import CycleBudget, OrderIntent, RiskManager
+from .strategy.signals import Signal, evaluate_entry, evaluate_exit, rank_signals
+
+log = logging.getLogger(__name__)
+
+LIVE_CONFIRM_PHRASE = "ENABLE LIVE TRADING"
+OVERRIDES_KEY = "config.overrides"
+
+
+class Bot:
+    def __init__(
+        self,
+        config: AppConfig,
+        store: Store | None = None,
+        *,
+        manifold_transport: httpx.AsyncBaseTransport | None = None,
+        source_transport: httpx.AsyncBaseTransport | None = None,
+        data_transport: httpx.AsyncBaseTransport | None = None,
+        llm_provider: LLMProvider | None = None,
+    ):
+        self.base_config = config
+        self.store = store or Store(config.db_path)
+        self.config = self._with_stored_overrides(config)
+        key = config.manifold_api_key.get_secret_value() if config.manifold_api_key else None
+        # The shared client is read-only by construction. A write-enabled client exists
+        # only inside the execution engine, and only once live trading is authorised.
+        self.client = ManifoldClient(
+            key, base_url=config.manifold.base_url, allow_writes=False, requests_per_minute=config.manifold.requests_per_minute,
+            timeout=config.manifold.timeout_seconds, transport=manifold_transport,
+        )
+        self._manifold_transport = manifold_transport
+        self.discovery = DiscoveryEngine(self.store, self.client, self.config)
+        self.portfolio = PortfolioManager(self.store, self.config, self.client)
+        self.risk = RiskManager(self.store, self.config)
+        self.gateway = LLMGateway(self.store, self.config, llm_provider or build_provider(config))
+        self.fetcher = SourceFetcher(transport=source_transport)
+        self.research = ResearchEngine(self.store, self.config, self.client, self.gateway, self.fetcher)
+        self.data_signals = DataSignalEngine(self.store, self.config, transport=data_transport or source_transport)
+        self.estimation = EstimationEngine(self.store, self.config)
+        self.execution = ExecutionEngine(
+            self.store, self.config, self.client, self.discovery, self.portfolio, self.risk,
+            live_client_factory=self._live_client if manifold_transport is not None else None,
+        )
+        self.learning = LearningEngine(self.store, self.discovery, self.portfolio)
+        # Taken the first time this process is about to change the ledger, held until close().
+        self.instance = InstanceLock(self.store.path)
+        self._lock = asyncio.Lock()
+        self._stop = asyncio.Event()
+        self._components = (self.discovery, self.portfolio, self.risk, self.gateway, self.research, self.data_signals, self.estimation, self.execution)
+
+    def _live_client(self) -> ManifoldClient:
+        return ManifoldClient(
+            self.base_config.manifold_api_key.get_secret_value() if self.base_config.manifold_api_key else None,
+            base_url=self.base_config.manifold.base_url, allow_writes=True, transport=self._manifold_transport,
+        )
+
+    # ---- configuration -----------------------------------------------------
+    def _with_stored_overrides(self, config: AppConfig) -> AppConfig:
+        overrides = self.store.kv_get(OVERRIDES_KEY, {})
+        if not overrides:
+            return config
+        try:
+            return config.with_overrides(overrides)
+        except ValueError as exc:
+            # A stored override that no longer validates is dropped rather than half-applied.
+            log.error("stored config overrides are invalid and were ignored: %s", exc)
+            self.store.event("error", "config", f"stored overrides ignored: {exc}")
+            return config
+
+    def update_config(self, changes: dict[str, dict[str, Any]], actor: str) -> AppConfig:
+        """Apply validated runtime changes. Raises ValueError on anything out of bounds."""
+        stored = self.store.kv_get(OVERRIDES_KEY, {})
+        merged = {section: {**stored.get(section, {}), **values} for section, values in changes.items()}
+        merged = {**stored, **merged}
+        new_config = self.base_config.with_overrides(merged)  # validates sections, fields and hard bounds
+        before = {s: getattr(self.config, s).model_dump() for s in changes}
+        self.store.kv_set(OVERRIDES_KEY, merged)
+        self.config = new_config
+        for component in self._components:
+            component.config = new_config
+        diff = {
+            f"{section}.{field}": {"from": before[section].get(field), "to": value}
+            for section, values in changes.items() for field, value in values.items() if before[section].get(field) != value
+        }
+        self.store.audit(actor, "config.changed", changes=diff)
+        return new_config
+
+    def reset_config(self, actor: str) -> AppConfig:
+        self.store.kv_set(OVERRIDES_KEY, {})
+        self.config = self.base_config
+        for component in self._components:
+            component.config = self.base_config
+        self.store.audit(actor, "config.reset")
+        return self.config
+
+    # ---- mode --------------------------------------------------------------
+    def mode(self) -> str:
+        return trading_mode(self.store)
+
+    def set_mode(self, mode: str, actor: str, confirmation: str = "") -> None:
+        """Switch ledgers. Going live needs the environment arm phrase *and* a typed confirmation."""
+        if mode == "paper":
+            self.store.kv_set("trading.mode", "paper")
+            self.store.kv_set(LIVE_CONFIRM_KEY, {"confirmed": False})
+            self.store.audit(actor, "mode.changed", mode="paper")
+            return
+        if mode != "live":
+            raise ValueError("mode must be 'paper' or 'live'")
+        if not self.config.live_is_armed:
+            raise PermissionError("Live trading is not armed. Set MANABOT_LIVE_ARMED in the environment and restart.")
+        if self.config.manifold_api_key is None:
+            raise PermissionError("No Manifold API key is configured.")
+        if confirmation.strip() != LIVE_CONFIRM_PHRASE:
+            raise PermissionError(f"Type the confirmation phrase exactly: {LIVE_CONFIRM_PHRASE}")
+        self.store.kv_set(LIVE_CONFIRM_KEY, {"confirmed": True, "ts": time.time(), "actor": actor})
+        self.store.kv_set("trading.mode", "live")
+        self.store.audit(actor, "mode.changed", mode="live")
+        self.store.event("warning", "bot", "LIVE TRADING ENABLED", actor=actor)
+
+    def _enforce_mode(self) -> str:
+        """Fall back to paper if the stored mode is live but live is no longer authorised."""
+        mode = self.mode()
+        if mode == "live":
+            ok, why = self.execution.live_authorized()
+            if not ok:
+                self.store.kv_set("trading.mode", "paper")
+                self.store.audit("system", "mode.changed", mode="paper", reason=why)
+                self.store.event("warning", "bot", f"reverted to paper trading: {why}")
+                return "paper"
+        return mode
+
+    # ---- helpers -----------------------------------------------------------
+    async def _history(self, market_id: str) -> PriceHistory | None:
+        """Recent bet history for the statistical model (only fetched when one is active)."""
+        if self.estimation.stat_model() is None:
+            return None
+        try:
+            bets = await self.client.get_bets_raw(contractId=market_id, limit=1000)
+        except ManifoldAPIError:
+            return None
+        rows, users = [], {}
+        for b in bets:
+            pb, pa, t = b.get("probBefore"), b.get("probAfter"), b.get("createdTime")
+            if b.get("isRedemption") or b.get("answerId") or not isinstance(pb, (int, float)) or not isinstance(pa, (int, float)) or not t:
+                continue
+            rows.append([t / 1000, float(pb), float(pa), float(b.get("amount") or 0), users.setdefault(str(b.get("userId", "")), len(users))])
+        return PriceHistory.from_rows(rows) if rows else None
+
+    async def _estimate(
+        self,
+        market: dict[str, Any],
+        research: dict[str, Any] | None,
+        data_signal: DataSignal | dict[str, Any] | None = None,
+    ) -> Estimate:
+        return self.estimation.estimate(market, research, await self._history(market["id"]), data_signal)
+
+    def _record(self, cycle_id: str, mode: str, market: dict[str, Any], estimate: Estimate, *, signal: Signal | None, status: str, reason: str = "", approved: float = 0.0, expires: float | None = None) -> int:
+        side = signal.side if signal else ("YES" if estimate.prob >= estimate.market_prob else "NO")
+        data = estimate.components.get("data") or {}
+        return self.store.insert(
+            "opportunities",
+            {
+                "cycle_id": cycle_id, "ts": time.time(), "mode": mode, "market_id": market["id"],
+                "strategy": signal.strategy if signal else "", "side": side, "kind": signal.kind if signal else "buy",
+                "market_prob": estimate.market_prob, "est_prob": estimate.prob, "sigma": estimate.sigma,
+                "edge": signal.edge if signal else abs(estimate.prob - estimate.market_prob),
+                "ev_per_mana": signal.ev_per_mana if signal else 0.0, "ev_conservative": signal.ev_conservative if signal else 0.0,
+                "kelly_fraction": signal.kelly_fraction if signal else 0.0, "proposed_amount": signal.amount if signal else 0.0,
+                "approved_amount": approved, "score": signal.score if signal else 0.0, "status": status, "reason": reason[:500],
+                "details": {
+                    "signal": signal.to_dict() if signal else None,
+                    "research_tier": estimate.research_tier,
+                    "data_source": data.get("source"),
+                    "data_match": data.get("match_score"),
+                    "data_prob": data.get("prob"),
+                },
+                "estimate_id": estimate.id, "expires_ts": expires,
+            },
+        )
+
+    def _approval_mode(self, mode: str) -> str:
+        return self.config.execution.approval_mode_live if mode == "live" else self.config.execution.approval_mode_paper
+
+    # ---- the cycle ---------------------------------------------------------
+    async def run_cycle(self) -> dict[str, Any]:
+        async with self._lock:
+            return await self._run_cycle()
+
+    async def _run_cycle(self) -> dict[str, Any]:
+        started = time.time()
+        cycle_id = f"{time.strftime('%Y%m%d-%H%M%S', time.gmtime(started))}-{uuid.uuid4().hex[:6]}"
+        mode = self._enforce_mode()
+        summary: dict[str, Any] = {
+            "cycle_id": cycle_id, "mode": mode, "started_ts": started,
+            "data_signals": 0, "researched": 0, "signals": 0, "executed": 0, "queued": 0, "blocked": 0, "exits": 0,
+        }
+        if not self.instance.acquire():
+            # Not recorded as this database's last cycle: that belongs to the process doing the trading.
+            log.warning("cycle skipped: %s", BUSY_MESSAGE)
+            return {**summary, "error": BUSY_MESSAGE, "seconds": 0.0}
+        self._expire_approvals()
+
+        try:
+            if mode == "live":
+                summary["reconciled"] = await self.execution.reconcile_orders()
+            state = await self.portfolio.load(mode)
+        except (ManifoldAPIError, httpx.HTTPError, ValueError) as exc:
+            summary["error"] = f"portfolio load failed: {exc}"
+            self.store.event("error", "bot", summary["error"])
+            return self._finish(summary)
+
+        halts = self.risk.halts(state, api_failures=self.client.consecutive_failures)
+        kill = self.risk.kill_switch().get("active", False)
+        summary["halts"], summary["kill_switch"] = halts, kill
+
+        if self.discovery.own_user_id is None:
+            self.discovery.own_user_id = self.portfolio.user_id or (await self._try_user())
+        try:
+            scan = await self.discovery.scan(held_market_ids=[p.market_id for p in state.positions])
+            summary["scan"] = {"fetched": scan.fetched, "eligible": scan.eligible, "flagged": scan.flagged, "new": scan.new}
+        except (ManifoldAPIError, httpx.HTTPError) as exc:
+            summary["error"] = f"scan failed: {exc}"
+            self.store.event("error", "bot", summary["error"])
+            return self._finish(summary)
+
+        if kill:
+            self.portfolio.snapshot(state)
+            return self._finish(summary)
+
+        budget = CycleBudget()
+        auto = self._approval_mode(mode) == "auto"
+
+        # -- held positions: refresh data signals, propose exits
+        for position in state.bot_positions:
+            market = await self.discovery.hydrate(position.market_id)
+            if not market or market["is_resolved"]:
+                continue
+            data_signal = self.data_signals.latest(position.market_id)
+            if self.data_signals.enabled and not self.data_signals.is_current(data_signal):
+                data_signal = await self.data_signals.signal_for(market) or data_signal
+                if data_signal:
+                    summary["data_signals"] += 1
+            research = self.research.latest(position.market_id) if self.research.available else None
+            if self.research.available and not self.research.is_current(research, market["prob"]):
+                research = await self.research.research(market, max(1, (research or {}).get("tier", 1))) or research
+                summary["researched"] += 1
+            estimate = await self._estimate(market, research, data_signal)
+            exit_signal = evaluate_exit(position, market, estimate, self.config, own_user_id=self.portfolio.user_id)
+            if exit_signal is None:
+                continue
+            summary["exits"] += 1
+            await self._act(exit_signal, market, estimate, state, cycle_id, budget, auto, summary)
+
+        # -- new entries
+        if halts:
+            self.portfolio.snapshot(state)
+            return self._finish(summary)
+
+        held = {p.market_id for p in state.positions}
+        pending = {r["market_id"] for r in self.store.query("SELECT market_id FROM opportunities WHERE mode = ? AND status = 'pending_approval'", (mode,))}
+        queue = [m for m in self.discovery.research_queue(limit=80) if m["id"] not in held and m["id"] not in pending]
+
+        # Primary path: external data signals (Polymarket, Kalshi, prices, sportsbooks).
+        evaluated: list[tuple[dict[str, Any], dict[str, Any] | None, DataSignal | dict[str, Any] | None]] = []
+        lookup_budget = self.config.data.max_lookups_per_cycle if self.data_signals.enabled else 0
+        for market in queue:
+            data_signal: DataSignal | dict[str, Any] | None = self.data_signals.latest(market["id"])
+            if self.data_signals.is_current(data_signal):
+                evaluated.append((market, None, data_signal))
+            elif lookup_budget > 0:
+                lookup_budget -= 1
+                data_signal = await self.data_signals.signal_for(market)
+                if data_signal:
+                    summary["data_signals"] += 1
+                    evaluated.append((market, None, data_signal))
+                elif not self.config.strategy.require_data_signal:
+                    evaluated.append((market, None, None))
+            elif not self.config.strategy.require_data_signal and len(evaluated) < 30:
+                evaluated.append((market, None, None))
+
+        # Optional LLM research on top of data signals (off by default).
+        cfg = self.config.research
+        if self.research.available and cfg.screen_per_cycle > 0:
+            screens_left = cfg.screen_per_cycle
+            refreshed: list[tuple[dict[str, Any], dict[str, Any] | None, DataSignal | dict[str, Any] | None]] = []
+            for market, research, data_signal in evaluated:
+                research = self.research.latest(market["id"])
+                if self.research.is_current(research, market["prob"]):
+                    refreshed.append((market, research, data_signal))
+                elif screens_left > 0:
+                    screens_left -= 1
+                    research = await self.research.research(market, 1)
+                    summary["researched"] += 1
+                    refreshed.append((market, research, data_signal))
+                else:
+                    refreshed.append((market, None, data_signal))
+            evaluated = refreshed
+            if cfg.deep_per_cycle > 0:
+                disagreements = sorted(
+                    (
+                        (abs(r["prob"] - m["prob"]), m, r, d)
+                        for m, r, d in evaluated
+                        if r and r["tier"] < 2 and r["prob"] is not None and not r["injection_suspected"]
+                    ),
+                    key=lambda x: -x[0],
+                )
+                for gap, market, _, data_signal in disagreements[: cfg.deep_per_cycle]:
+                    if gap < cfg.deep_min_screen_edge:
+                        break
+                    deep = await self.research.research(market, 2)
+                    summary["researched"] += 1
+                    if deep:
+                        evaluated = [(m, deep if m["id"] == market["id"] else r, d) for m, r, d in evaluated]
+
+        signals: list[tuple[Signal, dict[str, Any], Estimate]] = []
+        for market, research, data_signal in evaluated:
+            estimate = await self._estimate(market, research, data_signal)
+            signal, reason = evaluate_entry(market, estimate, state, self.config, own_user_id=self.portfolio.user_id)
+            if signal is None:
+                if data_signal is not None or research is not None or reason not in ("needs_data_signal", "needs_research"):
+                    self._record(cycle_id, mode, market, estimate, signal=None, status="rejected", reason=reason)
+                continue
+            signals.append((signal, market, estimate))
+        summary["signals"] = len(signals)
+
+        by_market = {s.market_id: (s, m, e) for s, m, e in signals}
+        for signal in rank_signals([s for s, _, _ in signals], state, self.config):
+            _, market, estimate = by_market[signal.market_id]
+            await self._act(signal, market, estimate, state, cycle_id, budget, auto, summary)
+
+        try:
+            state = await self.portfolio.load(mode)
+        except (ManifoldAPIError, httpx.HTTPError, ValueError):
+            pass
+        self.portfolio.snapshot(state)
+        summary["net_worth"] = round(state.net_worth, 2)
+        return self._finish(summary)
+
+    async def _try_user(self) -> str | None:
+        try:
+            return await self.portfolio.ensure_user()
+        except (ManifoldAPIError, httpx.HTTPError):
+            return None
+
+    async def _act(self, signal: Signal, market: dict[str, Any], estimate: Estimate, state: PortfolioState, cycle_id: str, budget: CycleBudget, auto: bool, summary: dict[str, Any]) -> None:
+        """Risk-check a proposal, then execute it or queue it for approval."""
+        mode = state.mode
+        intent = OrderIntent(
+            market_id=signal.market_id, side=signal.side, kind=signal.kind, amount=signal.amount, shares=signal.shares,
+            strategy=signal.strategy, category=signal.category, cluster_id=signal.cluster_id,
+        )
+        decision = self.risk.check(intent, state, market, budget=budget, api_failures=self.client.consecutive_failures)
+        if not decision.allowed:
+            summary["blocked"] += 1
+            self._record(cycle_id, mode, market, estimate, signal=signal, status="blocked", reason=f"risk: {decision.reason}")
+            return
+        if not auto:
+            expires = time.time() + self.config.execution.approval_expiry_minutes * 60
+            self._record(cycle_id, mode, market, estimate, signal=signal, status="pending_approval", reason=decision.reason, approved=decision.amount, expires=expires)
+            # Reserve the room so later proposals in this cycle are sized as if this one were taken.
+            if signal.kind == "buy":
+                budget.commit(intent, decision.amount, state.position(signal.market_id) is None)
+            summary["queued"] += 1
+            return
+        opp_id = self._record(cycle_id, mode, market, estimate, signal=signal, status="executing", reason=decision.reason, approved=decision.amount)
+        result = await self.execution.execute(signal, state, cycle_id=cycle_id, budget=budget, opportunity_id=opp_id, max_amount=decision.amount)
+        self._close_opportunity(opp_id, result)
+        summary["executed" if result.executed else "blocked"] += 1
+
+    def _close_opportunity(self, opp_id: int, result: OrderResult) -> None:
+        status = "executed" if result.executed else ("failed" if result.status in ("rejected", "unknown", "unfilled") else "blocked")
+        self.store.update("opportunities", {"id": opp_id}, {"status": status, "reason": result.reason[:500] if result.reason else result.status})
+
+    def _expire_approvals(self) -> None:
+        self.store.execute("UPDATE opportunities SET status = 'expired' WHERE status = 'pending_approval' AND expires_ts IS NOT NULL AND expires_ts < ?", (time.time(),))
+        # 'executing' rows left behind by a crash: the order table is the source of truth for what happened.
+        self.store.execute("UPDATE opportunities SET status = 'interrupted' WHERE status = 'executing' AND ts < ?", (time.time() - 300,))
+
+    def _finish(self, summary: dict[str, Any]) -> dict[str, Any]:
+        summary["seconds"] = round(time.time() - summary["started_ts"], 1)
+        summary["llm_spend_today"] = self.gateway.spend_today()
+        self.store.kv_set("bot.last_cycle", summary)
+        level = "error" if summary.get("error") else "info"
+        self.store.event(level, "bot", f"cycle {summary['cycle_id']} finished", **{k: v for k, v in summary.items() if k not in ("cycle_id", "started_ts")})
+        log.info(
+            "cycle %s [%s]: data=%s researched=%s signals=%s executed=%s queued=%s blocked=%s exits=%s (%.1fs)%s",
+            summary["cycle_id"], summary["mode"], summary.get("data_signals", 0), summary["researched"], summary["signals"],
+            summary["executed"], summary["queued"], summary["blocked"], summary["exits"], summary["seconds"],
+            f" ERROR: {summary['error']}" if summary.get("error") else "",
+        )
+        return summary
+
+    # ---- approvals ---------------------------------------------------------
+    async def approve(self, opportunity_id: int, actor: str) -> OrderResult:
+        async with self._lock:
+            if not self.instance.acquire():
+                return OrderResult(status="blocked", reason=BUSY_MESSAGE)
+            row = self.store.one("SELECT * FROM opportunities WHERE id = ?", (opportunity_id,))
+            if not row or row["status"] != "pending_approval":
+                return OrderResult(status="rejected", reason="opportunity is not awaiting approval")
+            if row["expires_ts"] and row["expires_ts"] < time.time():
+                self.store.update("opportunities", {"id": opportunity_id}, {"status": "expired"})
+                return OrderResult(status="rejected", reason="approval window has expired")
+            mode = self._enforce_mode()
+            if row["mode"] != mode:
+                return OrderResult(status="rejected", reason=f"opportunity was proposed in {row['mode']} mode; the bot is now in {mode} mode")
+            payload = (loads(row["details"], {}) or {}).get("signal")
+            if not payload:
+                return OrderResult(status="rejected", reason="opportunity has no stored signal")
+            signal = Signal(**payload)
+            self.store.audit(actor, "opportunity.approved", opportunity_id=opportunity_id, market_id=row["market_id"], amount=row["approved_amount"])
+            self.store.update("opportunities", {"id": opportunity_id}, {"status": "executing"})
+            try:
+                state = await self.portfolio.load(mode)
+                result = await self.execution.execute(
+                    signal, state, cycle_id=f"approval-{opportunity_id}", opportunity_id=opportunity_id, actor=actor,
+                    max_amount=row["approved_amount"] if signal.kind == "buy" else None,
+                )
+            except (ManifoldAPIError, httpx.HTTPError) as exc:
+                result = OrderResult(status="blocked", reason=f"could not load portfolio: {exc}")
+            self._close_opportunity(opportunity_id, result)
+            return result
+
+    def reject(self, opportunity_id: int, actor: str) -> bool:
+        changed = self.store.execute("UPDATE opportunities SET status = 'declined' WHERE id = ? AND status = 'pending_approval'", (opportunity_id,)).rowcount
+        if changed:
+            self.store.audit(actor, "opportunity.declined", opportunity_id=opportunity_id)
+        return bool(changed)
+
+    # ---- background loops --------------------------------------------------
+    async def refresh_prices(self) -> None:
+        ids = [r["market_id"] for r in self.store.query("SELECT DISTINCT market_id FROM positions WHERE status = 'open'")]
+        ids += [r["market_id"] for r in self.store.query("SELECT DISTINCT market_id FROM opportunities WHERE status = 'pending_approval'")]
+        if ids:
+            await self.discovery.refresh_prices(list(dict.fromkeys(ids)))
+
+    async def _loop(self, name: str, seconds_fn: Any, job: Any, initial_delay: float = 0.0) -> None:
+        try:
+            await asyncio.wait_for(self._stop.wait(), timeout=initial_delay or 0.01)
+            return
+        except asyncio.TimeoutError:
+            pass
+        while not self._stop.is_set():
+            try:
+                await job()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # a failing loop must not take the others down
+                log.exception("%s loop failed", name)
+                self.store.event("error", "bot", f"{name} loop failed: {type(exc).__name__}: {exc}")
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=seconds_fn())
+            except asyncio.TimeoutError:
+                continue
+
+    async def _resolution_job(self) -> None:
+        async with self._lock:
+            if not self.instance.acquire():
+                return
+            n = await self.learning.check_resolutions()
+        if n:
+            log.info("recorded %d resolved markets", n)
+        self.store.prune(self.config.discovery.snapshot_retention_days)
+
+    async def run_forever(self) -> None:
+        if not self.instance.acquire():
+            raise RuntimeError(BUSY_MESSAGE)
+        self._stop.clear()
+        self.store.event("info", "bot", "bot started", mode=self.mode())
+        if self.mode() == "live":
+            await self.execution.reconcile_orders()
+        s = lambda: self.config.schedule  # noqa: E731 - re-read each time so dashboard edits apply
+        tasks = [
+            asyncio.create_task(self._loop("cycle", lambda: s().scan_seconds, self.run_cycle)),
+            asyncio.create_task(self._loop("prices", lambda: s().price_refresh_seconds, self.refresh_prices, initial_delay=60)),
+            asyncio.create_task(self._loop("resolutions", lambda: s().resolution_seconds, self._resolution_job, initial_delay=120)),
+        ]
+        try:
+            await self._stop.wait()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self.store.event("info", "bot", "bot stopped")
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    async def close(self) -> None:
+        self.stop()
+        await self.execution.close()
+        await self.client.close()
+        await self.fetcher.close()
+        await self.data_signals.close()
+        if self.gateway.provider is not None:
+            await self.gateway.provider.close()
+        self.instance.release()
+
+    # ---- status ------------------------------------------------------------
+    def status(self) -> dict[str, Any]:
+        live_ok, live_why = self.execution.live_authorized()
+        usd_left, calls_left = self.gateway.budget_left()
+        return {
+            "mode": self.mode(),
+            "live": {"armed": self.config.live_is_armed, "authorized": live_ok, "blocked_by": live_why},
+            "approval_mode": self._approval_mode(self.mode()),
+            "kill_switch": self.risk.kill_switch(),
+            "pause": self.risk.pause(),
+            "api": self.client.health(),
+            "last_cycle": self.store.kv_get("bot.last_cycle"),
+            "last_scan": self.store.kv_get("discovery.last_scan"),
+            "data": self.data_signals.status(),
+            "research": {"available": self.research.available, "provider": self.config.llm.provider, "spend_today": self.gateway.spend_today(), "usd_left": usd_left, "calls_left": calls_left},
+            "models": {"ensemble": (self.estimation.registry.active("ensemble") or {}).get("version", "ensemble-default"), "stat": (self.estimation.registry.active("stat") or {}).get("version")},
+            "editable_sections": list(RUNTIME_EDITABLE),
+        }

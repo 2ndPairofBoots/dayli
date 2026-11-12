@@ -1,0 +1,30 @@
+# docker compose up -d --build
+#
+# Inside the container the dashboard listens on 0.0.0.0, which makes ManaBot require
+# the dashboard token for every request, reads included. The port is published on the
+# host's loopback interface only. To reach it from another machine use an SSH tunnel
+# or a VPN; do not change the mapping to 0.0.0.0 on a machine exposed to the internet.
+services:
+  manabot:
+    build: .
+    image: manabot:2.0.0
+    restart: unless-stopped
+    env_file: .env            # MANIFOLD_API_KEY, LLM settings; see .env.example
+    environment:
+      MANABOT_DATA_DIR: /data
+      MANABOT_SERVER__HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - manabot-data:/data
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  manabot-data:
