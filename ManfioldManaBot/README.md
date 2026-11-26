@@ -23,6 +23,10 @@ python -m venv .venv
 Then open <http://127.0.0.1:8787/>. Actions ask for the token in
 `data\dashboard_token.txt`.
 
+To run **24/7 off this laptop for free**, use Oracle Cloud Always Free — steps in
+[`docs/OPERATIONS.md`](docs/OPERATIONS.md#free-always-on-hosting-off-your-laptop)
+and `deploy/bootstrap-oracle.sh`.
+
 Your existing `.env` works with `MANIFOLD_API_KEY`. Polymarket, Kalshi, and asset
 prices need no extra keys. For sportsbook odds, add a free `ODDS_API_KEY` from
 [the-odds-api.com](https://the-odds-api.com) — see `.env.example`.
@@ -32,7 +36,7 @@ prices need no extra keys. For sportsbook odds, add a free `ODDS_API_KEY` from
 | | |
 |---|---|
 | **Discovery** | Scans ~1,000 markets per cycle; filters for liquidity, traders, clear resolution criteria |
-| **Data signals** | Matches Manifold questions to Polymarket / Kalshi; spot prices for thresholds; sportsbooks when keyed |
+| **Data signals** | Matches Manifold questions to Polymarket / Kalshi; spot prices for thresholds; sportsbooks when keyed; optional live in-play games sync |
 | **Estimation** | Market price as prior, shifted toward external odds by match quality; every estimate shows its sources |
 | **Sizing** | Quarter Kelly on a conservative probability, after slippage against the real pool |
 | **Risk** | Per-market / event / category caps, cash reserve, daily loss and drawdown limits, kill switch |

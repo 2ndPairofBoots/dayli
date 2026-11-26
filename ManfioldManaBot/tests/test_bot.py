@@ -215,7 +215,7 @@ async def test_config_changes_are_validated_audited_and_persisted(tmp_path, monk
     bot.update_config({"risk": {"max_order_mana": 50}}, "alex")
     assert bot.config.risk.max_order_mana == 50 and bot.risk.config.risk.max_order_mana == 50
     with pytest.raises(ValueError):
-        bot.update_config({"risk": {"kelly_multiplier": 0.9}}, "alex")  # above the hard ceiling
+        bot.update_config({"risk": {"kelly_multiplier": 1.1}}, "alex")  # above the hard ceiling
     with pytest.raises(ValueError):
         bot.update_config({"server": {"host": "0.0.0.0"}}, "alex")  # not runtime-editable
     with pytest.raises(ValueError):

@@ -200,7 +200,10 @@ class RiskManager:
         if not (intent.amount > 0):
             return block("order amount must be positive")
 
-        cooldown = risk.market_cooldown_hours * 3600
+        cooldown_h = risk.market_cooldown_hours
+        if intent.strategy == "live_sports_edge":
+            cooldown_h = risk.market_cooldown_hours_live_sports
+        cooldown = cooldown_h * 3600
         if cooldown > 0:
             last = self.store.scalar(
                 "SELECT MAX(created_ts) FROM orders WHERE mode = ? AND market_id = ? AND kind = 'buy' AND status NOT IN ('rejected', 'abandoned', 'not_placed')",

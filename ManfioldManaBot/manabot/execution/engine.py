@@ -190,8 +190,12 @@ class ExecutionEngine:
         pool = market_pool(market)
         if pool is None:
             return self._refuse(signal, mode, "blocked", "market has no usable pool data")
+        live = signal.strategy == "live_sports_edge" or bool((signal.details or {}).get("live_games"))
+        drift_tol = (
+            self.config.execution.live_approval_price_tolerance if live else self.config.execution.approval_price_tolerance
+        )
         drift = abs(pool.prob - signal.market_prob)
-        if drift > self.config.execution.approval_price_tolerance:
+        if drift > drift_tol:
             return self._refuse(signal, mode, "blocked", f"price moved {drift:.3f} since the signal was computed")
 
         book = await self._book(signal.market_id)
@@ -214,12 +218,13 @@ class ExecutionEngine:
             "prob_before": pool.prob, "created_ts": now, "updated_ts": now,
         }
         context = {"actor": actor, "risk_notes": decision.reasons, "cycle_id": cycle_id}
+        slip = self.config.execution.live_limit_slippage if live else self.config.execution.limit_slippage
 
         if signal.kind == "buy":
             amount = decision.amount
             fee_rate = self.config.execution.paper_fee_rate
             unconstrained, _ = simulate_buy(pool, signal.side, amount, book=book, fee_rate=fee_rate, exclude_user=own)
-            limit = limit_for_buy(signal.side, pool.prob, unconstrained.prob_after, signal.max_side_price, self.config.execution.limit_slippage)
+            limit = limit_for_buy(signal.side, pool.prob, unconstrained.prob_after, signal.max_side_price, slip)
             if limit is None:
                 return self._refuse(signal, mode, "blocked", "no edge left at the current price")
             expected, _ = simulate_buy(pool, signal.side, amount, limit_prob=limit, book=book, fee_rate=self.config.execution.paper_fee_rate, exclude_user=own)

@@ -4,6 +4,47 @@ Commands are shown for PowerShell from the project root. `manabot` is
 `.venv\Scripts\manabot.exe`; activate the environment first
 (`.venv\Scripts\Activate.ps1`) or use the full path.
 
+## Always-on hosting (off your laptop)
+
+Local `manabot run` dies when the PC sleeps. Render/Railway free plans **sleep** — do not use them.
+
+### Option A — Free, no credit card: Enzonic (512 MB)
+
+https://enzonic.com/python — Free Forever, 512 MB RAM / 10 GB disk / 24/7, no card.
+ManaBot needs ~110 MB process + ~120 MB SQLite; 512 MB is tight but workable if you
+upload a vacuumed DB and do **not** open the dashboard remotely on that host.
+
+1. Create an account at https://enzonic.com/python (email only).
+2. New Python 3.12 server. Startup command:
+
+```
+pip install -e . && python -m manabot.cli run --host 127.0.0.1
+```
+
+3. Upload the project (or git pull), then upload `.env` and `data/manabot.sqlite3`
+   via the panel file manager / SFTP. Keep secrets out of git.
+4. Stop the laptop bot first so two live instances do not share the Manifold key.
+5. Start the server in the panel; check the console for `LIVE mode`.
+
+If the free tier OOMs, upgrade their paid plan or use Option B.
+
+### Option B — Best free VPS (card for ID only): Oracle Always Free
+
+https://signup.cloud.oracle.com/ — Ampere A1 (1 OCPU / 6 GB). Card verifies identity;
+Always Free shapes stay $0.
+
+```powershell
+.\deploy\watch-and-deploy.ps1
+```
+
+Create the VM, paste `~\.ssh\id_ed25519.pub`, put the public IP in `deploy\vm_ip.txt`.
+The watcher uploads code + `.env` + DB and starts systemd.
+
+### Option C — Cheap paid always-on (~$4–6/mo)
+
+Any small VPS (Hetzner, DigitalOcean, Linode): Ubuntu + `deploy/bootstrap-oracle.sh`
+after `scp` of the project. More reliable than free Discord-style panels.
+
 ## Install
 
 ```powershell
@@ -126,6 +167,23 @@ The Performance tab says so when the sample is too small to conclude anything. T
 question to answer is whether the bot's forecasts beat the market price on the same
 markets, after they resolve. Paper P&L on a few dozen positions is mostly noise.
 The backtest gives no reason to assume the answer is yes (`docs/BACKTEST_RESULTS.md`).
+
+## Live games (in-play sports)
+
+Default source is **ESPN win probability** (free). Only **moneyline** Manifold
+markets are bound (spreads/props like “win by 8+” are rejected — that mismatch
+caused paper losses).
+
+```
+MANABOT_DATA__LIVE_GAMES_ENABLED=true
+MANABOT_DATA__USE_ESPN_LIVE=true
+MANABOT_DATA__LIVE_GAMES_TRADE=true
+MANABOT_SCHEDULE__LIVE_GAMES_SECONDS=120
+MANABOT_SCHEDULE__LIVE_GAMES_WINPROB_SECONDS=1
+```
+
+Trading feedback (`manabot/learning/feedback.py`) runs after resolutions and
+tightens match/edge/size when a strategy is losing — it never loosens risk.
 
 ## Going live
 

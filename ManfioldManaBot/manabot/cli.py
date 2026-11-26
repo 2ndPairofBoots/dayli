@@ -162,6 +162,15 @@ async def cmd_doctor(config: AppConfig, args: argparse.Namespace) -> int:
                 bits.append("sportsbooks")
             elif config.data.use_sportsbook:
                 bits.append("sportsbooks off (set ODDS_API_KEY)")
+            if data.get("live_games"):
+                src = []
+                if data.get("espn_live"):
+                    src.append("ESPN winprob")
+                if data.get("sportsbook"):
+                    src.append("Odds API")
+                bits.append("live games ON (" + ", ".join(src or ["configured"]) + ")")
+            elif config.data.live_games_enabled:
+                bits.append("live games armed but no source (enable ESPN or ODDS_API_KEY)")
             line(True, "data signals: " + ", ".join(bits))
         else:
             line(False if config.strategy.require_data_signal else None, "data signals disabled")
@@ -277,6 +286,21 @@ async def cmd_report(config: AppConfig, args: argparse.Namespace) -> int:
     return 0
 
 
+async def cmd_live_games(config: AppConfig, args: argparse.Namespace) -> int:
+    """One-shot in-play sports sync (and trade if live_games_trade is on)."""
+    bot = _bot(config)
+    try:
+        if not bot.data_signals.live_games_active:
+            print("Live games sync is off. Set MANABOT_DATA__LIVE_GAMES_ENABLED=true (ESPN is free by default).")
+            return 1
+        summary = await bot.run_live_games(sync_only=bool(args.sync_only))
+        _print(summary)
+        return 0 if not summary.get("error") else 1
+    finally:
+        await bot.close()
+
+
+
 async def cmd_stress(config: AppConfig, args: argparse.Namespace) -> int:
     from .portfolio.stress import stress_report
 
@@ -360,6 +384,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     report = sub.add_parser("report", help="trading results and forecast accuracy")
     report.add_argument("--mode", choices=["paper", "live"])
+    live_games = sub.add_parser("live-games", help="sync in-play sportsbook odds to Manifold and optionally trade")
+    live_games.add_argument("--sync-only", action="store_true", help="match and record signals without placing trades")
     sub.add_parser("stress", help="concentration and stress-test report for the current portfolio")
     resolutions = sub.add_parser("resolutions", help="check tracked markets for resolutions and settle paper positions")
     resolutions.add_argument("--limit", type=int, default=200)
@@ -375,7 +401,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 ASYNC_COMMANDS = {
     "run": cmd_run, "cycle": cmd_cycle, "scan": cmd_scan, "status": cmd_status, "doctor": cmd_doctor, "mode": cmd_mode, "kill": cmd_kill, "pause": cmd_pause,
-    "models": cmd_models, "report": cmd_report, "stress": cmd_stress, "resolutions": cmd_resolutions, "train-stat": cmd_train_stat,
+    "models": cmd_models, "report": cmd_report, "live-games": cmd_live_games, "stress": cmd_stress, "resolutions": cmd_resolutions, "train-stat": cmd_train_stat,
 }
 
 

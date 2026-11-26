@@ -18,9 +18,13 @@ Type=simple
 User=manabot
 Group=manabot
 WorkingDirectory=/opt/manabot/app
+Environment=MANABOT_DATA_DIR=/opt/manabot/app/data
+Environment=MANABOT_SERVER__HOST=127.0.0.1
+# App loads /opt/manabot/app/.env via pydantic (PROJECT_ROOT/.env). Do not use
+# systemd EnvironmentFile for secrets — dotenv quoting differs from unit files.
 ExecStart=/opt/manabot/app/.venv/bin/manabot run
-Restart=on-failure
-RestartSec=30
+Restart=always
+RestartSec=15
 # The bot holds a lock on its database, so an overlapping second copy refuses to start.
 TimeoutStopSec=30
 

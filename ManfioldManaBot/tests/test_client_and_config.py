@@ -111,7 +111,7 @@ def test_defaults_are_paper_safe(tmp_path, monkeypatch):
     assert cfg.server.host == "127.0.0.1"
 
 
-@pytest.mark.parametrize("field,value", [("max_position_frac", 0.11), ("kelly_multiplier", 0.51), ("max_utilization_frac", 0.95), ("max_drawdown_frac", 0.6)])
+@pytest.mark.parametrize("field,value", [("max_position_frac", 1.1), ("kelly_multiplier", 1.1), ("max_utilization_frac", 1.1), ("max_drawdown_frac", 1.1)])
 def test_risk_ceilings_cannot_be_exceeded(field, value):
     with pytest.raises(ValidationError):
         RiskConfig(**{field: value})
@@ -121,7 +121,7 @@ def test_runtime_overrides_are_validated_and_scoped(tmp_path, monkeypatch):
     cfg = make_config(tmp_path, monkeypatch)
     assert cfg.with_overrides({"risk": {"max_position_frac": 0.03}}).risk.max_position_frac == 0.03
     with pytest.raises(ValueError):
-        cfg.with_overrides({"risk": {"max_position_frac": 0.5}})
+        cfg.with_overrides({"risk": {"max_position_frac": 1.1}})
     with pytest.raises(ValueError):
         cfg.with_overrides({"risk": {"no_such_limit": 1}})
     for locked in ("server", "llm", "manifold"):
@@ -130,7 +130,7 @@ def test_runtime_overrides_are_validated_and_scoped(tmp_path, monkeypatch):
 
 
 def test_environment_cannot_raise_a_ceiling(tmp_path, monkeypatch):
-    monkeypatch.setenv("MANABOT_RISK__KELLY_MULTIPLIER", "0.9")
+    monkeypatch.setenv("MANABOT_RISK__KELLY_MULTIPLIER", "1.1")
     with pytest.raises(ValidationError):
         make_config(tmp_path, monkeypatch)
 

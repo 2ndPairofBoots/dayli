@@ -177,3 +177,146 @@ async def test_sportsbook_client_averages_and_devigs_odds():
     picked = client.match_manifold("Will the Los Angeles Lakers beat the Boston Celtics?", markets)
     assert picked is not None and "Lakers" in picked.details["team"]
     await client.close()
+
+
+async def test_live_markets_keeps_in_play_and_marks_details():
+    now = time.time()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "/upcoming/odds" in str(request.url) or "/sports/upcoming/odds" in str(request.url)
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": "live1",
+                    "sport_key": "basketball_nba",
+                    "sport_title": "NBA",
+                    "home_team": "Los Angeles Lakers",
+                    "away_team": "Boston Celtics",
+                    "commence_time": now - 3600,
+                    "bookmakers": [
+                        {"markets": [{"key": "h2h", "outcomes": [{"name": "Los Angeles Lakers", "price": 1.7}, {"name": "Boston Celtics", "price": 2.2}]}]},
+                    ],
+                },
+                {
+                    "id": "pre1",
+                    "sport_key": "basketball_nba",
+                    "home_team": "Chicago Bulls",
+                    "away_team": "Miami Heat",
+                    "commence_time": now + 7200,
+                    "bookmakers": [
+                        {"markets": [{"key": "h2h", "outcomes": [{"name": "Chicago Bulls", "price": 1.9}, {"name": "Miami Heat", "price": 1.9}]}]},
+                    ],
+                },
+            ],
+        )
+
+    client = SportsbookClient("test-key", transport=httpx.MockTransport(handler), live_ttl=1)
+    live = await client.live_markets(now=now)
+    assert len(live) == 2  # both sides of the in-play game
+    assert all((m.details or {}).get("in_play") for m in live)
+    assert all("Lakers" in m.question or "Celtics" in m.question for m in live)
+    with_upcoming = await client.live_markets(include_upcoming=True, now=now)
+    assert len(with_upcoming) == 4
+    await client.close()
+
+
+def test_moneyline_compatible_rejects_spreads():
+    from manabot.data.sports_match import is_moneyline_compatible
+
+    assert is_moneyline_compatible("Will the Los Angeles Lakers beat the Boston Celtics?")
+    assert is_moneyline_compatible("Will Detroit Lions win vs New England Patriots?")
+    assert not is_moneyline_compatible("NFL Week 10: Will Buffalo Bills beat New York Jets by 8 or more points?")
+    assert not is_moneyline_compatible("Will the over/under go over 49.5?")
+    assert not is_moneyline_compatible("Will Patrick Mahomes throw for 300+ yards?")
+
+
+async def test_espn_live_markets_use_win_probability():
+    from manabot.data.espn import EspnClient
+
+    now = time.time()
+    event_id = "401909976"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/scoreboard"):
+            return httpx.Response(
+                200,
+                json={
+                    "events": [
+                        {
+                            "id": event_id,
+                            "date": "2026-11-13T01:00:00Z",
+                            "shortName": "BOS @ LAL",
+                            "status": {"type": {"state": "in"}},
+                            "competitions": [
+                                {
+                                    "competitors": [
+                                        {"homeAway": "home", "score": "88", "team": {"displayName": "Los Angeles Lakers"}},
+                                        {"homeAway": "away", "score": "90", "team": {"displayName": "Boston Celtics"}},
+                                    ]
+                                }
+                            ],
+                        }
+                    ]
+                },
+            )
+        if "summary" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "winprobability": [
+                        {"homeWinPercentage": 0.42, "playId": "1"},
+                        {"homeWinPercentage": 0.61, "playId": "2"},
+                    ],
+                    "header": {"competitions": [{"competitors": [], "status": {"type": {"state": "in"}}}]},
+                },
+            )
+        return httpx.Response(404)
+
+    client = EspnClient(transport=httpx.MockTransport(handler), ttl=0.1, leagues=[("basketball", "nba", "NBA")])
+    markets = await client.live_markets(now=now)
+    assert len(markets) == 2
+    home = next(m for m in markets if m.details["team"] == "Los Angeles Lakers")
+    assert home.yes_prob == pytest.approx(0.61)
+    assert home.details["prob_source"] == "espn_win_probability"
+    assert home.details["in_play"] is True
+    wp, meta = await client.win_probability("basketball", "nba", event_id, force=True)
+    assert wp == pytest.approx(0.61)
+    assert meta["win_probability_points"] == 2
+    await client.close()
+
+
+async def test_live_sports_signal_allows_short_horizon(store, config):
+    config = config.model_copy(
+        update={
+            "data": config.data.model_copy(update={"live_games_enabled": True, "live_games_min_horizon_hours": 0.05}),
+            "strategy": config.strategy.model_copy(update={"require_data_signal": True, "require_research": False, "min_horizon_hours": 12}),
+        }
+    )
+    engine = EstimationEngine(store, config)
+    market = {
+        "id": "m-game",
+        "prob": 0.55,
+        "category": "sports",
+        "question": "Will the Los Angeles Lakers beat the Boston Celtics?",
+        "created_time": time.time(),
+        "close_time": time.time() + 2 * 3600,
+        "total_liquidity": 2000,
+        "pool_yes": 1000,
+        "pool_no": 1000,
+        "p": 0.5,
+    }
+    signal = DataSignal(
+        market_id="m-game", source="sportsbook", kind="live_sports", yes_prob=0.72, match_score=0.85,
+        external_id="evt:Lakers", external_question="Will Los Angeles Lakers beat Boston Celtics?",
+        as_of=time.time(), details={"in_play": True, "team": "Los Angeles Lakers", "opponent": "Boston Celtics"},
+    )
+    est = engine.estimate(market, None, data_signal=signal, persist=False)
+    from manabot.portfolio.state import PortfolioState
+
+    state = PortfolioState(mode="paper", ts=time.time(), balance=10_000, positions=[], peak_net_worth=10_000, day_start_net_worth=10_000)
+    # Fake pools for sizing — PortfolioState may need more fields; use evaluate via bot-less path
+    proposal, reason = evaluate_entry(market, est, state, config)
+    assert reason == "" and proposal is not None
+    assert proposal.details.get("data_source") == "sportsbook" or est.components["data"]["kind"] == "live_sports"

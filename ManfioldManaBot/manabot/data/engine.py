@@ -20,12 +20,16 @@ import httpx
 from ..config import AppConfig
 from ..db.store import Store, loads
 from ..discovery.categorize import content_tokens
+from .espn import EspnClient
 from .kalshi import KalshiClient
 from .match import best_match, days_until, parse_threshold, threshold_probability
 from .models import DataSignal, ExternalMarket
 from .polymarket import PolymarketClient
 from .prices import PriceClient
 from .sports import SportsbookClient
+from .sports_match import is_moneyline_compatible
+
+LIVE_TRACK_KEY = "bot.live_espn_track"
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +48,7 @@ class DataSignalEngine:
         kalshi: KalshiClient | None = None,
         prices: PriceClient | None = None,
         sports: SportsbookClient | None = None,
+        espn: EspnClient | None = None,
     ):
         self.store = store
         self.config = config
@@ -51,7 +56,13 @@ class DataSignalEngine:
         self.polymarket = polymarket or PolymarketClient(transport=transport)
         self.kalshi = kalshi or KalshiClient(transport=transport)
         self.prices = prices or PriceClient(transport=transport)
-        self.sports = sports or SportsbookClient(key, transport=transport)
+        self.sports = sports or SportsbookClient(
+            key,
+            transport=transport,
+            ttl=float(config.data.signal_ttl_seconds),
+            live_ttl=float(config.data.live_games_ttl_seconds),
+        )
+        self.espn = espn or EspnClient(transport=transport, ttl=float(config.data.live_games_ttl_seconds))
 
     @property
     def enabled(self) -> bool:
@@ -62,6 +73,7 @@ class DataSignalEngine:
         await self.kalshi.close()
         await self.prices.close()
         await self.sports.close()
+        await self.espn.close()
 
     def latest(self, market_id: str) -> dict[str, Any] | None:
         row = self.store.one("SELECT * FROM data_signals WHERE market_id = ? ORDER BY as_of DESC, id DESC LIMIT 1", (market_id,))
@@ -73,8 +85,180 @@ class DataSignalEngine:
         if not row:
             return False
         now = now or time.time()
-        ttl = self.config.data.signal_ttl_seconds
+        kind = row.get("kind") or ""
+        details = row.get("details") if isinstance(row.get("details"), dict) else loads(row.get("details"), {}) or {}
+        live = kind == "live_sports" or bool(details.get("in_play"))
+        ttl = self.config.data.live_games_ttl_seconds if live else self.config.data.signal_ttl_seconds
         return (now - float(row.get("as_of") or 0)) <= ttl
+
+    @property
+    def live_games_active(self) -> bool:
+        cfg = self.config.data
+        if not (cfg.enabled and cfg.live_games_enabled):
+            return False
+        if cfg.use_espn_live:
+            return True
+        return bool(cfg.use_sportsbook and self.sports.available)
+
+    async def fetch_live_book_markets(self) -> list[ExternalMarket]:
+        """Pull in-play lines: ESPN winprob/ML (free) and optional Odds API."""
+        if not self.live_games_active:
+            return []
+        cfg = self.config.data
+        out: list[ExternalMarket] = []
+        if cfg.use_espn_live:
+            try:
+                out.extend(
+                    await self.espn.live_markets(
+                        include_upcoming=cfg.live_games_include_upcoming,
+                    )
+                )
+            except Exception as exc:
+                log.warning("espn live markets failed: %s", exc)
+        if cfg.use_sportsbook and self.sports.available:
+            try:
+                out.extend(
+                    await self.sports.live_markets(
+                        sport_keys=list(cfg.live_games_sports) or None,
+                        include_upcoming=cfg.live_games_include_upcoming,
+                        fetch_scores=cfg.live_games_fetch_scores,
+                    )
+                )
+            except Exception as exc:
+                log.warning("odds-api live markets failed: %s", exc)
+        return out
+
+    def live_signal_for_match(
+        self,
+        market: dict[str, Any],
+        picked: ExternalMarket,
+        *,
+        match_score: float,
+        persist: bool = True,
+        now: float | None = None,
+    ) -> DataSignal:
+        now = now if now is not None else time.time()
+        signal = DataSignal(
+            market_id=market["id"],
+            source=picked.source or "espn",
+            kind="live_sports",
+            yes_prob=picked.yes_prob,
+            match_score=match_score,
+            external_id=picked.external_id,
+            external_question=picked.question,
+            url=picked.url,
+            as_of=now,
+            details={**(picked.details or {}), "live_sync": True},
+        )
+        return self._persist(signal) if persist else signal
+
+    def set_live_track(self, tracks: list[dict[str, Any]]) -> None:
+        self.store.kv_set(LIVE_TRACK_KEY, {"ts": time.time(), "events": tracks})
+
+    def get_live_track(self) -> list[dict[str, Any]]:
+        row = self.store.kv_get(LIVE_TRACK_KEY) or {}
+        events = row.get("events") if isinstance(row, dict) else None
+        return list(events) if isinstance(events, list) else []
+
+    async def refresh_tracked_winprobs(self) -> dict[str, Any]:
+        """~1 Hz path: re-fetch ESPN win probability for tracked in-play events and rewrite signals."""
+        started = time.time()
+        tracks = self.get_live_track()
+        updated = 0
+        events = 0
+        trade_ids: list[str] = []
+        move = float(self.config.data.live_games_trade_move)
+        finished: list[str] = []
+        for track in tracks:
+            if not track.get("in_play"):
+                continue
+            sport = track.get("sport_path")
+            league = track.get("league_slug")
+            event_id = track.get("event_id")
+            if not (sport and league and event_id):
+                continue
+            events += 1
+            home_p, meta = await self.espn.win_probability(str(sport), str(league), str(event_id), force=True)
+            state = meta.get("espn_state")
+            if home_p is None or state == "post":
+                if state == "post":
+                    track["in_play"] = False
+                    finished.append(str(event_id))
+                continue
+            home_p = min(0.99, max(0.01, float(home_p)))
+            away_p = 1.0 - home_p
+            home = str(track.get("home") or "")
+            away = str(track.get("away") or "")
+            bindings = track.get("bindings") or []
+            now = time.time()
+            for binding in bindings:
+                market_id = binding.get("market_id")
+                team = str(binding.get("team") or "")
+                if not market_id or not team:
+                    continue
+                yes = home_p if team == home else away_p if team == away else None
+                if yes is None:
+                    continue
+                prev = self.latest(str(market_id))
+                prev_p = float(prev["yes_prob"]) if prev else None
+                details = {
+                    **(prev.get("details") if prev else {}),
+                    **meta,
+                    "home": home,
+                    "away": away,
+                    "team": team,
+                    "opponent": away if team == home else home,
+                    "event_id": event_id,
+                    "in_play": True,
+                    "prob_source": "espn_win_probability",
+                    "live_sync": True,
+                    "prev_yes_prob": prev_p,
+                    "delta": None if prev_p is None else round(yes - prev_p, 4),
+                }
+                signal = DataSignal(
+                    market_id=str(market_id),
+                    source="espn",
+                    kind="live_sports",
+                    yes_prob=yes,
+                    match_score=float(binding.get("match_score") or (prev or {}).get("match_score") or 0.8),
+                    external_id=f"espn:{event_id}:{team}",
+                    external_question=f"Will {team} beat {away if team == home else home}?",
+                    url=str((prev or {}).get("url") or ""),
+                    as_of=now,
+                    details=details,
+                )
+                self._persist(signal)
+                updated += 1
+                last_trade_p = binding.get("last_trade_prob")
+                if last_trade_p is None or abs(yes - float(last_trade_p)) >= move:
+                    trade_ids.append(str(market_id))
+                track["last_home_win_pct"] = home_p
+                track["last_wp_ts"] = now
+        # Drop finished games from the track list.
+        if finished:
+            tracks = [t for t in tracks if str(t.get("event_id")) not in set(finished)]
+        if tracks or finished:
+            self.set_live_track(tracks)
+        return {
+            "events": events,
+            "signals_updated": updated,
+            "trade_market_ids": list(dict.fromkeys(trade_ids)),
+            "finished": finished,
+            "seconds": round(time.time() - started, 3),
+        }
+
+    def mark_live_traded(self, market_id: str, yes_prob: float) -> None:
+        """Record the winprob we last acted on so we do not spam re-trades every tick."""
+        tracks = self.get_live_track()
+        changed = False
+        for track in tracks:
+            for binding in track.get("bindings") or []:
+                if str(binding.get("market_id")) == str(market_id):
+                    binding["last_trade_prob"] = float(yes_prob)
+                    binding["last_trade_ts"] = time.time()
+                    changed = True
+        if changed:
+            self.set_live_track(tracks)
 
     async def signal_for(self, market: dict[str, Any], *, persist: bool = True) -> DataSignal | None:
         if not self.enabled:
@@ -105,14 +289,19 @@ class DataSignalEngine:
             )
             return self._persist(signal) if persist else signal
 
-        # --- sportsbook
+        # --- sportsbook (pre-match / league-specific; live in-play uses sync_live_games)
         if self.config.data.use_sportsbook and (market.get("category") == "sports" or self.sports.sports_for_question(question)):
-            sports_markets = await self.sports.markets_for_question(question)
-            picked = self.sports.match_manifold(question, sports_markets)
+            if not is_moneyline_compatible(question):
+                sports_markets = []
+                picked = None
+            else:
+                sports_markets = await self.sports.markets_for_question(question)
+                picked = self.sports.match_manifold(question, sports_markets)
             if picked:
                 score = min(0.9, 0.5 + 0.1 * len(content_tokens(question) & content_tokens(picked.question)))
+                kind = "live_sports" if (picked.details or {}).get("in_play") else "sports"
                 signal = DataSignal(
-                    market_id=market_id, source="sportsbook", kind="sports", yes_prob=picked.yes_prob,
+                    market_id=market_id, source="sportsbook", kind=kind, yes_prob=picked.yes_prob,
                     match_score=score, external_id=picked.external_id, external_question=picked.question,
                     url=picked.url, as_of=now, details=picked.details or {},
                 )
@@ -160,6 +349,10 @@ class DataSignalEngine:
             "kalshi": self.config.data.use_kalshi,
             "asset_prices": self.config.data.use_asset_prices,
             "sportsbook": self.sports.available and self.config.data.use_sportsbook,
+            "espn_live": bool(self.config.data.use_espn_live),
+            "live_games": self.live_games_active,
+            "live_games_trade": bool(self.config.data.live_games_trade),
+            "live_track_events": len(self.get_live_track()),
             "odds_api_remaining": self.sports.remaining_requests,
             "min_match_score": self.config.data.min_match_score,
         }

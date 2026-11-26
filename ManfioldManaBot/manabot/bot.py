@@ -22,6 +22,7 @@ import asyncio
 import logging
 import time
 import uuid
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -30,11 +31,14 @@ from .config import RUNTIME_EDITABLE, AppConfig
 from .data.engine import DataSignalEngine
 from .data.models import DataSignal
 from .db.store import Store, loads
+from .data.sports_match import is_moneyline_compatible
+from .discovery.categorize import content_tokens
 from .discovery.engine import DiscoveryEngine
 from .estimation.ensemble import Estimate, EstimationEngine
 from .estimation.features import PriceHistory
 from .execution.engine import LIVE_CONFIRM_KEY, ExecutionEngine, OrderResult
 from .instance import BUSY_MESSAGE, InstanceLock
+from .learning.feedback import apply_trading_feedback
 from .learning.performance import LearningEngine
 from .manifold.client import ManifoldAPIError, ManifoldClient
 from .portfolio.manager import PortfolioManager, trading_mode
@@ -359,7 +363,10 @@ class Bot:
         signals: list[tuple[Signal, dict[str, Any], Estimate]] = []
         for market, research, data_signal in evaluated:
             estimate = await self._estimate(market, research, data_signal)
-            signal, reason = evaluate_entry(market, estimate, state, self.config, own_user_id=self.portfolio.user_id)
+            book = await self.execution._book(market["id"]) if data_signal is not None else ()
+            signal, reason = evaluate_entry(
+                market, estimate, state, self.config, book=book, own_user_id=self.portfolio.user_id,
+            )
             if signal is None:
                 if data_signal is not None or research is not None or reason not in ("needs_data_signal", "needs_research"):
                     self._record(cycle_id, mode, market, estimate, signal=None, status="rejected", reason=reason)
@@ -478,6 +485,286 @@ class Bot:
         if ids:
             await self.discovery.refresh_prices(list(dict.fromkeys(ids)))
 
+    async def refresh_live_winprob(self) -> dict[str, Any]:
+        """Fast path: refresh ESPN winprob for tracked games, then trade those that moved."""
+        if not self.data_signals.live_games_active or not self.config.data.use_espn_live:
+            return {"skipped": "off"}
+        try:
+            summary = await self.data_signals.refresh_tracked_winprobs()
+        except Exception as exc:
+            log.warning("live winprob refresh failed: %s", exc)
+            return {"error": str(exc)}
+        trade_ids = list(summary.get("trade_market_ids") or [])
+        if summary.get("signals_updated") or trade_ids:
+            self.store.kv_set("bot.last_live_winprob", summary)
+        if trade_ids and self.config.data.live_games_trade:
+            traded = await self.trade_tracked_live(trade_ids)
+            summary["trade"] = traded
+        return summary
+
+    async def trade_tracked_live(self, market_ids: list[str]) -> dict[str, Any]:
+        """Trade already-matched live markets (no Manifold re-search)."""
+        async with self._lock:
+            if not self.instance.acquire():
+                return {"error": BUSY_MESSAGE}
+            return await self._trade_tracked_live(market_ids)
+
+    async def _trade_tracked_live(self, market_ids: list[str]) -> dict[str, Any]:
+        started = time.time()
+        cycle_id = f"livewp-{time.strftime('%Y%m%d-%H%M%S', time.gmtime(started))}-{uuid.uuid4().hex[:6]}"
+        summary: dict[str, Any] = {
+            "cycle_id": cycle_id, "kind": "live_trade", "started_ts": started,
+            "signals": 0, "executed": 0, "queued": 0, "blocked": 0, "exits": 0,
+        }
+        mode = self._enforce_mode()
+        summary["mode"] = mode
+        self._expire_approvals()
+        try:
+            state = await self.portfolio.load(mode)
+        except (ManifoldAPIError, httpx.HTTPError, ValueError) as exc:
+            return {**summary, "error": f"portfolio load failed: {exc}", "seconds": round(time.time() - started, 1)}
+        if self.risk.kill_switch().get("active") or self.risk.halts(state, api_failures=self.client.consecutive_failures):
+            return {**summary, "skipped": "halted", "seconds": round(time.time() - started, 1)}
+
+        budget = CycleBudget()
+        auto = self._approval_mode(mode) == "auto"
+        held = {p.market_id: p for p in state.bot_positions}
+        pending = {
+            r["market_id"]
+            for r in self.store.query("SELECT market_id FROM opportunities WHERE mode = ? AND status = 'pending_approval'", (mode,))
+        }
+        proposals: list[tuple[Signal, dict[str, Any], Estimate, float]] = []
+        for market_id in market_ids:
+            data_signal = self.data_signals.latest(market_id)
+            if not data_signal or data_signal.get("kind") != "live_sports":
+                continue
+            hydrated = await self.discovery.hydrate(market_id)
+            if not hydrated or hydrated.get("is_resolved"):
+                continue
+            estimate = await self._estimate(hydrated, None, data_signal)
+            yes_prob = float(data_signal["yes_prob"])
+            book = await self.execution._book(market_id)
+            position = held.get(market_id)
+            if position is not None:
+                exit_signal = evaluate_exit(
+                    position, hydrated, estimate, self.config, book=book, own_user_id=self.portfolio.user_id,
+                )
+                if exit_signal is not None:
+                    summary["exits"] += 1
+                    before = summary["executed"]
+                    await self._act(exit_signal, hydrated, estimate, state, cycle_id, budget, auto, summary)
+                    if summary["executed"] > before:
+                        self.data_signals.mark_live_traded(market_id, yes_prob)
+                continue
+            if market_id in pending:
+                continue
+            signal, reason = evaluate_entry(
+                hydrated, estimate, state, self.config, book=book, own_user_id=self.portfolio.user_id,
+            )
+            if signal is None:
+                self._record(cycle_id, mode, hydrated, estimate, signal=None, status="rejected", reason=reason)
+                # Do not mark_live_traded on reject — keep trying as winprob / book updates.
+                continue
+            signal = replace(signal, strategy="live_sports_edge", details={**(signal.details or {}), "live_games": True})
+            proposals.append((signal, hydrated, estimate, yes_prob))
+
+        summary["signals"] = len(proposals)
+        by_market = {s.market_id: (s, m, e, yp) for s, m, e, yp in proposals}
+        for signal in rank_signals([s for s, _, _, _ in proposals], state, self.config):
+            _, market, estimate, yes_prob = by_market[signal.market_id]
+            before = summary["executed"]
+            await self._act(signal, market, estimate, state, cycle_id, budget, auto, summary)
+            if summary["executed"] > before:
+                self.data_signals.mark_live_traded(signal.market_id, yes_prob)
+        summary["seconds"] = round(time.time() - started, 1)
+        return summary
+
+    async def run_live_games(self, *, sync_only: bool = False) -> dict[str, Any]:
+        """Discover new live games and bind Manifold markets. Trading happens on the winprob loop."""
+        async with self._lock:
+            return await self._run_live_games(sync_only=sync_only)
+
+    async def _run_live_games(self, *, sync_only: bool = False) -> dict[str, Any]:
+        started = time.time()
+        cycle_id = f"live-{time.strftime('%Y%m%d-%H%M%S', time.gmtime(started))}-{uuid.uuid4().hex[:6]}"
+        summary: dict[str, Any] = {
+            "cycle_id": cycle_id,
+            "kind": "live_discover",
+            "started_ts": started,
+            "events": 0,
+            "matched": 0,
+            "new_bindings": 0,
+            "skipped": "off",
+        }
+        if not self.data_signals.live_games_active:
+            summary["seconds"] = 0.0
+            return summary
+        summary["skipped"] = None
+        if not self.instance.acquire():
+            summary["error"] = BUSY_MESSAGE
+            summary["seconds"] = 0.0
+            return summary
+
+        mode = self._enforce_mode()
+        summary["mode"] = mode
+        try:
+            live_books = await self.data_signals.fetch_live_book_markets()
+        except Exception as exc:
+            summary["error"] = f"live odds fetch failed: {exc}"
+            self.store.event("error", "bot", summary["error"])
+            summary["seconds"] = round(time.time() - started, 1)
+            return summary
+
+        events: dict[str, Any] = {}
+        for book in live_books:
+            eid = str((book.details or {}).get("event_id") or book.external_id.split(":")[0])
+            events.setdefault(eid, book)
+        summary["events"] = len(events)
+
+        existing = {str(t.get("event_id")): t for t in self.data_signals.get_live_track() if t.get("event_id")}
+        # Search new games AND already-tracked games that still have no Manifold bindings.
+        new_event_ids = [eid for eid in events if eid not in existing]
+        unbound_ids = [
+            eid for eid in events
+            if eid in existing and not (existing[eid].get("bindings") or [])
+        ]
+        search_ids = list(dict.fromkeys([*new_event_ids, *unbound_ids]))
+        summary["already_tracked"] = len(existing)
+        summary["new_events"] = len(new_event_ids)
+        summary["rebind_events"] = len(unbound_ids)
+
+        candidate_rows: dict[str, dict[str, Any]] = {}
+        search_books = [events[eid] for eid in search_ids if eid in events]
+        # If we have no tracks yet, search all live events once.
+        if not existing:
+            search_books = list(events.values())
+            search_ids = list(events.keys())
+            new_event_ids = search_ids
+
+        for book in search_books:
+            home = str((book.details or {}).get("home") or "")
+            away = str((book.details or {}).get("away") or "")
+            terms: list[str] = []
+            for q in (
+                f"{home} {away}",
+                f"{away} vs {home}",
+                f"{home} vs {away}",
+                f"Will {home} win",
+                f"Will {away} win",
+                home,
+                away,
+            ):
+                q = q.strip()
+                if q and q not in terms:
+                    terms.append(q)
+            for term in terms[:5]:
+                try:
+                    found = await self.client.search_markets(term, sort="liquidity", filter="open", limit=25)
+                except (ManifoldAPIError, httpx.HTTPError) as exc:
+                    log.warning("live games search %r failed: %s", term, exc)
+                    continue
+                for market in found:
+                    self.discovery.upsert_market(market, time.time(), detailed=False)
+                    row = self.discovery.get_market(market.id)
+                    if row and not row.get("is_resolved"):
+                        candidate_rows[row["id"]] = row
+
+        if search_books:
+            for row in self.store.query(
+                "SELECT * FROM markets WHERE is_resolved = 0 AND category = 'sports' ORDER BY discovery_score DESC LIMIT 200"
+            ):
+                candidate_rows.setdefault(row["id"], row)
+
+        ranked_books = sorted(
+            live_books,
+            key=lambda m: (
+                0 if m.source == "espn" and (m.details or {}).get("prob_source") == "espn_win_probability" else
+                1 if m.source == "espn" else 2,
+                -(m.yes_prob or 0),
+            ),
+        )
+        pairs: list[tuple[dict[str, Any], DataSignal]] = []
+        for row in candidate_rows.values():
+            question = row.get("question") or ""
+            # ESPN/Odds H2H is moneyline — never bind to spread/prop Manifold markets.
+            if not is_moneyline_compatible(question):
+                continue
+            picked = self.data_signals.sports.match_manifold(question, ranked_books)
+            if not picked:
+                continue
+            # Skip if this market is already bound.
+            already = any(
+                str(b.get("market_id")) == str(row["id"])
+                for t in existing.values()
+                for b in (t.get("bindings") or [])
+            )
+            if already:
+                continue
+            q_tokens = content_tokens(question)
+            shared = len(q_tokens & content_tokens(picked.question))
+            score = min(0.95, 0.55 + 0.08 * shared)
+            opponent = str((picked.details or {}).get("opponent") or "")
+            if opponent and (content_tokens(opponent) & q_tokens):
+                score = min(0.95, score + 0.15)
+            signal = self.data_signals.live_signal_for_match(row, picked, match_score=score)
+            pairs.append((row, signal))
+            if len(pairs) >= self.config.data.live_games_max_matches:
+                break
+
+        # Merge new ESPN bindings into the persistent track (keep old ones).
+        live_ids = set(events.keys())
+        for eid, track in list(existing.items()):
+            if eid in live_ids:
+                book = events[eid]
+                track["in_play"] = bool((book.details or {}).get("in_play"))
+                track["home"] = track.get("home") or (book.details or {}).get("home")
+                track["away"] = track.get("away") or (book.details or {}).get("away")
+                track["sport_path"] = track.get("sport_path") or (book.details or {}).get("sport_path")
+                track["league_slug"] = track.get("league_slug") or (book.details or {}).get("league_slug")
+            elif track.get("in_play"):
+                # Still tracked until winprob loop marks post; leave as-is.
+                pass
+
+        for row, signal in pairs:
+            details = signal.details or {}
+            eid = str(details.get("event_id") or "")
+            if not eid or signal.source != "espn":
+                continue
+            track = existing.setdefault(
+                eid,
+                {
+                    "event_id": eid,
+                    "sport_path": details.get("sport_path"),
+                    "league_slug": details.get("league_slug"),
+                    "home": details.get("home"),
+                    "away": details.get("away"),
+                    "in_play": bool(details.get("in_play")),
+                    "bindings": [],
+                },
+            )
+            track["in_play"] = track.get("in_play") or bool(details.get("in_play"))
+            bindings = track.setdefault("bindings", [])
+            if not any(str(b.get("market_id")) == str(row["id"]) for b in bindings):
+                bindings.append({"market_id": row["id"], "team": details.get("team"), "match_score": signal.match_score})
+                summary["new_bindings"] += 1
+
+        self.data_signals.set_live_track(list(existing.values()))
+        summary["matched"] = len(pairs)
+        summary["espn_tracked"] = len(existing)
+        summary["seconds"] = round(time.time() - started, 1)
+        self.store.kv_set("bot.last_live_games", summary)
+        log.info(
+            "live discover %s: events=%s new=%s rebind=%s bindings+=%s tracked=%s (%.1fs)",
+            cycle_id, summary["events"], summary["new_events"], summary.get("rebind_events", 0),
+            summary["new_bindings"], summary["espn_tracked"], summary["seconds"],
+        )
+
+        # First-time bindings: one trade pass so we do not wait for the next winprob move.
+        if pairs and self.config.data.live_games_trade and not sync_only:
+            trade = await self._trade_tracked_live([m["id"] for m, _ in pairs])
+            summary["initial_trade"] = trade
+        return summary
+
     async def _loop(self, name: str, seconds_fn: Any, job: Any, initial_delay: float = 0.0) -> None:
         try:
             await asyncio.wait_for(self._stop.wait(), timeout=initial_delay or 0.01)
@@ -504,6 +791,12 @@ class Bot:
             n = await self.learning.check_resolutions()
         if n:
             log.info("recorded %d resolved markets", n)
+        try:
+            feedback = apply_trading_feedback(self)
+            if feedback.get("applied"):
+                log.info("feedback tightened config: %s", feedback.get("notes"))
+        except Exception as exc:
+            log.warning("trading feedback failed: %s", exc)
         self.store.prune(self.config.discovery.snapshot_retention_days)
 
     async def run_forever(self) -> None:
@@ -518,6 +811,10 @@ class Bot:
             asyncio.create_task(self._loop("cycle", lambda: s().scan_seconds, self.run_cycle)),
             asyncio.create_task(self._loop("prices", lambda: s().price_refresh_seconds, self.refresh_prices, initial_delay=60)),
             asyncio.create_task(self._loop("resolutions", lambda: s().resolution_seconds, self._resolution_job, initial_delay=120)),
+            asyncio.create_task(self._loop("live_games", lambda: s().live_games_seconds, self.run_live_games, initial_delay=10)),
+            asyncio.create_task(
+                self._loop("live_winprob", lambda: s().live_games_winprob_seconds, self.refresh_live_winprob, initial_delay=2)
+            ),
         ]
         try:
             await self._stop.wait()
@@ -554,6 +851,7 @@ class Bot:
             "last_cycle": self.store.kv_get("bot.last_cycle"),
             "last_scan": self.store.kv_get("discovery.last_scan"),
             "data": self.data_signals.status(),
+            "last_live_games": self.store.kv_get("bot.last_live_games"),
             "research": {"available": self.research.available, "provider": self.config.llm.provider, "spend_today": self.gateway.spend_today(), "usd_left": usd_left, "calls_left": calls_left},
             "models": {"ensemble": (self.estimation.registry.active("ensemble") or {}).get("version", "ensemble-default"), "stat": (self.estimation.registry.active("stat") or {}).get("version")},
             "editable_sections": list(RUNTIME_EDITABLE),

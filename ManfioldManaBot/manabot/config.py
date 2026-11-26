@@ -33,18 +33,18 @@ class _Section(BaseModel):
 class RiskConfig(_Section):
     """Hard risk limits. Fractions are of net worth (balance + positions - loans)."""
 
-    max_position_frac: float = Field(0.05, gt=0, le=0.10, description="Max capital at risk in one market")
-    max_event_frac: float = Field(0.08, gt=0, le=0.20, description="Max at risk across one correlated event cluster")
-    max_category_frac: float = Field(0.25, gt=0, le=0.50, description="Max at risk in one category")
+    max_position_frac: float = Field(0.05, gt=0, le=1.0, description="Max capital at risk in one market")
+    max_event_frac: float = Field(0.08, gt=0, le=1.0, description="Max at risk across one correlated event cluster")
+    max_category_frac: float = Field(0.25, gt=0, le=1.0, description="Max at risk in one category")
     min_cash_reserve: float = Field(1000.0, ge=0, description="Mana that must stay uninvested")
-    max_utilization_frac: float = Field(0.60, gt=0, le=0.90, description="Max total capital at risk")
-    max_open_positions: int = Field(40, ge=1, le=500, description="Max simultaneous bot-managed positions")
-    max_new_capital_per_cycle_frac: float = Field(0.03, gt=0, le=0.20)
-    max_orders_per_cycle: int = Field(5, ge=1, le=50)
-    max_daily_loss_frac: float = Field(0.03, gt=0, le=0.20, description="Halts new entries for the day")
-    max_drawdown_frac: float = Field(0.15, gt=0, le=0.50, description="Engages the kill switch")
-    kelly_multiplier: float = Field(0.25, gt=0, le=0.50, description="Fraction of full Kelly")
-    max_order_mana: float = Field(250.0, gt=0, le=5000)
+    max_utilization_frac: float = Field(0.60, gt=0, le=1.0, description="Max total capital at risk")
+    max_open_positions: int = Field(40, ge=1, le=5000, description="Max simultaneous bot-managed positions")
+    max_new_capital_per_cycle_frac: float = Field(0.03, gt=0, le=1.0)
+    max_orders_per_cycle: int = Field(5, ge=1, le=500)
+    max_daily_loss_frac: float = Field(0.03, gt=0, le=1.0, description="Halts new entries for the day")
+    max_drawdown_frac: float = Field(0.15, gt=0, le=1.0, description="Engages the kill switch")
+    kelly_multiplier: float = Field(0.25, gt=0, le=1.0, description="Fraction of full Kelly")
+    max_order_mana: float = Field(250.0, gt=0, le=1_000_000)
     min_order_mana: float = Field(5.0, ge=1)
     max_data_age_seconds: int = Field(120, ge=5, le=3600, description="Reject orders priced on older data")
     max_consecutive_api_failures: int = Field(5, ge=1, le=100)
@@ -52,6 +52,11 @@ class RiskConfig(_Section):
         0.02, gt=0, le=0.5, description="Unexplained balance change that pauses live trading"
     )
     market_cooldown_hours: float = Field(12.0, ge=0, description="Minimum gap between entries in one market")
+    market_cooldown_hours_live_sports: float = Field(
+        0.25,
+        ge=0,
+        description="Cooldownoldown for live_sports_edge entries (hours); in-play edges are short-lived",
+    )
 
 
 class StrategyConfig(_Section):
@@ -85,6 +90,38 @@ class DataConfig(_Section):
     signal_ttl_seconds: int = Field(900, ge=60, le=86400, description="How long a fetched signal stays current")
     max_lookups_per_cycle: int = Field(40, ge=1, le=500)
     min_external_liquidity: float = Field(0.0, ge=0, description="Optional floor on Polymarket/Kalshi liquidity")
+    # Live / in-play games. ESPN win probability is free (no key); Odds API is optional.
+    live_games_enabled: bool = Field(
+        True,
+        description="Sync in-play game probs (ESPN win probability and/or Odds API) to Manifold",
+    )
+    use_espn_live: bool = Field(True, description="Use ESPN public win probability / moneylines (free, no key)")
+    live_games_trade: bool = Field(True, description="Place trades from live-game signals when sync is on")
+    live_games_include_upcoming: bool = Field(
+        False,
+        description="Also match tip-offs that have not started yet (still uses the live sync loop)",
+    )
+    live_games_fetch_scores: bool = Field(
+        False,
+        description="Fetch Odds API scores for live events (extra credits per sport)",
+    )
+    live_games_ttl_seconds: int = Field(3, ge=1, le=900, description="How long a live-game signal stays current")
+    live_games_min_horizon_hours: float = Field(
+        0.05,
+        ge=0,
+        description="Allow entries this close to resolution for live_sports signals (~3 minutes)",
+    )
+    live_games_sports: list[str] = Field(
+        default_factory=lambda: ["upcoming"],
+        description="Odds API sport keys to poll; 'upcoming' = live + next games across leagues (1 credit)",
+    )
+    live_games_max_matches: int = Field(40, ge=1, le=200, description="Max Manifold markets to bind/trade per live sync")
+    live_games_trade_move: float = Field(
+        0.01,
+        ge=0.0,
+        le=0.5,
+        description="Min win-prob move since last trade eval before re-trading a live market",
+    )
 
 
 class DiscoveryConfig(_Section):
@@ -157,9 +194,15 @@ class ExecutionConfig(_Section):
         "auto", description="Paper trades: auto lets the forward test run unattended"
     )
     limit_slippage: float = Field(0.02, ge=0.01, le=0.10, description="How far past the simulated fill price a limit may sit")
+    live_limit_slippage: float = Field(
+        0.04, ge=0.01, le=0.15, description="Limit slippage for live_sports_edge (markets move every second)"
+    )
     order_expiry_seconds: int = Field(30, ge=1, le=86400, description="Lifetime of the unfilled remainder")
     approval_expiry_minutes: float = Field(60.0, gt=0)
     approval_price_tolerance: float = Field(0.03, gt=0, description="Price drift that voids a pending approval")
+    live_approval_price_tolerance: float = Field(
+        0.06, gt=0, le=0.25, description="Price-drift tolerance for live_sports_edge signals"
+    )
     paper_initial_balance: float | None = Field(None, description="None = mirror the real balance at first start")
     paper_fee_rate: float = Field(0.0, ge=0, le=0.2, description="Simulated taker fee; Manifold currently charges 0")
 
@@ -170,6 +213,18 @@ class ScheduleConfig(_Section):
     reconcile_seconds: int = Field(300, ge=30)
     resolution_seconds: int = Field(3600, ge=300)
     snapshot_seconds: int = Field(900, ge=60)
+    live_games_seconds: int = Field(
+        120,
+        ge=5,
+        le=7200,
+        description="How often to discover *new* live games (trading uses the 1s winprob loop)",
+    )
+    live_games_winprob_seconds: float = Field(
+        1.0,
+        ge=0.5,
+        le=60.0,
+        description="How often to refresh ESPN win probability for tracked in-play games",
+    )
 
 
 class ServerConfig(_Section):

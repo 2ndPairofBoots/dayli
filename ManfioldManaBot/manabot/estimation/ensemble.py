@@ -123,8 +123,14 @@ class EstimationEngine:
             if signal.source == "asset_price":
                 # Spot thresholds are only trusted when near-certain (already crossed / hopeless).
                 liq_factor = 1.0 if match >= 0.8 else 0.5
+            live_espn = signal.kind == "live_sports" and signal.source == "espn"
+            if live_espn:
+                # In-play ESPN win probability is the primary edge; don't haircut like a thin Polymarket book.
+                liq_factor = 1.0
+                base_w = max(base_w, 0.90)
             cat_mult = float(params["category_multiplier"].get(category, 1.0))
-            w_data = min(0.85, base_w * match * liq_factor * cat_mult)
+            w_cap = 0.95 if live_espn else 0.85
+            w_data = min(w_cap, base_w * match * liq_factor * cat_mult)
             delta = w_data * (logit(p_data) - l_mkt)
             shift += delta
             has_external = True
@@ -139,7 +145,10 @@ class EstimationEngine:
                 f"{signal.source} signal weighted {w_data:.2f} (match {match:.2f}): {signal.external_question[:120]}"
             )
             disagreement = abs(p_data - p_mkt)
-            sigma_terms.append(max(0.02, (1 - match) * 0.12 + disagreement * 0.15 * (1 - w_data)))
+            if live_espn:
+                sigma_terms.append(max(0.015, (1 - match) * 0.08 + disagreement * 0.08 * (1 - w_data)))
+            else:
+                sigma_terms.append(max(0.02, (1 - match) * 0.12 + disagreement * 0.15 * (1 - w_data)))
 
         # -- statistical model
         stat = self.stat_model()

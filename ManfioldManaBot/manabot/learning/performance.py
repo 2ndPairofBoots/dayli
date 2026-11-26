@@ -153,7 +153,7 @@ class LearningEngine:
 
     # ---- forecast scoring --------------------------------------------------
     def _scored_rows(self) -> list[dict[str, Any]]:
-        """One row per resolved market: its first researched estimate and the outcome."""
+        """One row per resolved market: first estimate with research *or* a data signal."""
         return self.store.query(
             """
             SELECT e.market_id, e.ts, e.prob, e.market_prob, e.research_tier, e.category, e.components,
@@ -161,9 +161,25 @@ class LearningEngine:
             FROM estimates e
             JOIN resolutions x ON x.market_id = e.market_id AND x.outcome IS NOT NULL
             LEFT JOIN research r ON r.id = e.research_id
-            WHERE e.research_tier >= 1
-              AND e.id = (SELECT e2.id FROM estimates e2 WHERE e2.market_id = e.market_id AND e2.research_tier >= 1
-                          ORDER BY e2.ts ASC, e2.id ASC LIMIT 1)
+            WHERE (
+                e.research_tier >= 1
+                OR EXISTS (
+                    SELECT 1 FROM data_signals d
+                    WHERE d.market_id = e.market_id AND d.as_of <= e.ts + 1
+                )
+              )
+              AND e.id = (
+                  SELECT e2.id FROM estimates e2
+                  WHERE e2.market_id = e.market_id
+                    AND (
+                      e2.research_tier >= 1
+                      OR EXISTS (
+                          SELECT 1 FROM data_signals d2
+                          WHERE d2.market_id = e2.market_id AND d2.as_of <= e2.ts + 1
+                      )
+                    )
+                  ORDER BY e2.ts ASC, e2.id ASC LIMIT 1
+              )
             """
         )
 

@@ -49,11 +49,16 @@ class Signal:
         return asdict(self)
 
 
-def sizing_params(config: AppConfig) -> SizingParams:
+def sizing_params(config: AppConfig, *, live_sports: bool = False) -> SizingParams:
     s, r = config.strategy, config.risk
+    # Live ESPN edges are short-lived; use a lighter EV / uncertainty hurdle so size clears.
+    min_edge = min(s.min_edge, 0.025) if live_sports else s.min_edge
+    uncertainty_z = min(s.uncertainty_z, 0.5) if live_sports else s.uncertainty_z
+    min_ev = min(s.min_ev_per_mana, 0.02) if live_sports else s.min_ev_per_mana
     return SizingParams(
-        min_edge=s.min_edge, uncertainty_z=s.uncertainty_z, min_ev_per_mana=s.min_ev_per_mana,
-        hurdle_annual_return=s.hurdle_annual_return, min_price=s.min_price, max_price=s.max_price,
+        min_edge=min_edge, uncertainty_z=uncertainty_z, min_ev_per_mana=min_ev,
+        hurdle_annual_return=0.0 if live_sports else s.hurdle_annual_return,
+        min_price=s.min_price, max_price=s.max_price,
         max_price_impact=s.max_price_impact, kelly_multiplier=r.kelly_multiplier, max_order_mana=r.max_order_mana,
         min_order_mana=r.min_order_mana, max_position_frac=r.max_position_frac, fee_rate=config.execution.paper_fee_rate,
     )
@@ -106,14 +111,21 @@ def evaluate_entry(
     if pool is None:
         return None, "no_pool_data"
     horizon = horizon_days(market, now)
+    data_meta = estimate.components.get("data") or {}
+    live_sports = data_meta.get("kind") == "live_sports"
+    # In-play game markets close soon; allow a shorter horizon when the signal is live_sports.
+    min_horizon_hours = (
+        config.data.live_games_min_horizon_hours if live_sports and config.data.live_games_enabled else strat.min_horizon_hours
+    )
     if horizon is not None:
-        if horizon * 24 < strat.min_horizon_hours:
+        if horizon * 24 < min_horizon_hours:
             return None, "closing_too_soon"
         if horizon > strat.max_horizon_days:
             return None, "too_far_out"
 
     sizing = size_entry(
-        p_yes=estimate.prob, sigma=estimate.sigma, pool=pool, bankroll=state.net_worth, params=sizing_params(config),
+        p_yes=estimate.prob, sigma=estimate.sigma, pool=pool, bankroll=state.net_worth,
+        params=sizing_params(config, live_sports=live_sports),
         horizon_days=horizon, book=book, exclude_user=own_user_id,
     )
     held = state.position(market["id"])

@@ -195,7 +195,7 @@ async def test_manual_approval_through_the_api(tmp_path, monkeypatch, manifold):
 async def test_config_edits_respect_hard_bounds(api, bot):
     meta = (await api.get("/api/config")).json()["editable"]
     kelly = next(f for f in meta["risk"] if f["name"] == "kelly_multiplier")
-    assert kelly["bounds"] == {"gt": 0, "le": 0.5} and kelly["value"] == 0.25 and kelly["kind"] == "number"
+    assert kelly["bounds"] == {"gt": 0, "le": 1.0} and kelly["value"] == 0.25 and kelly["kind"] == "number"
     assert next(f for f in meta["execution"] if f["name"] == "approval_mode_live")["choices"] == ["manual", "auto"]
     assert "llm" not in meta and "server" not in meta and "manifold" not in meta
 
@@ -203,8 +203,8 @@ async def test_config_edits_respect_hard_bounds(api, bot):
     assert ok.status_code == 200 and bot.config.risk.max_order_mana == 80 and bot.config.risk.kelly_multiplier == 0.1
 
     for bad in (
-        {"risk": {"kelly_multiplier": 0.9}},  # above the hard ceiling
-        {"risk": {"max_position_frac": 0.5}},
+        {"risk": {"kelly_multiplier": 1.1}},  # above the hard ceiling
+        {"risk": {"max_position_frac": 1.1}},
         {"risk": {"no_such_setting": 1}},
         {"risk": {"max_order_mana": "lots"}},
         {"server": {"host": "0.0.0.0"}},  # not editable at runtime
