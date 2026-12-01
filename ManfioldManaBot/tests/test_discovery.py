@@ -34,7 +34,7 @@ def test_a_normal_market_is_eligible(config):
         ({"is_resolved": 1}, "resolved"),
         ({"close_time": time.time() - 10}, "closed"),
         ({"close_time": time.time() + 3600}, "closing_too_soon"),
-        ({"close_time": time.time() + 3 * 365 * 86400}, "too_far_out"),
+        ({"close_time": time.time() + 5 * 365 * 86400}, "too_far_out"),
         ({"pool_yes": None}, "no_pool_data"),
         ({"prob": 0.01}, "extreme_price"),
         ({"prob": 0.99}, "extreme_price"),

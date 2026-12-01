@@ -46,7 +46,7 @@ class RiskConfig(_Section):
     kelly_multiplier: float = Field(0.25, gt=0, le=1.0, description="Fraction of full Kelly")
     max_order_mana: float = Field(250.0, gt=0, le=1_000_000)
     min_order_mana: float = Field(5.0, ge=1)
-    max_data_age_seconds: int = Field(120, ge=5, le=3600, description="Reject orders priced on older data")
+    max_data_age_seconds: int = Field(300, ge=5, le=3600, description="Reject orders priced on older data")
     max_consecutive_api_failures: int = Field(5, ge=1, le=100)
     unexpected_balance_change_frac: float = Field(
         0.02, gt=0, le=0.5, description="Unexplained balance change that pauses live trading"
@@ -65,16 +65,49 @@ class StrategyConfig(_Section):
     min_ev_per_mana: float = Field(0.05, ge=0, description="Minimum conservative EV per mana staked")
     hurdle_annual_return: float = Field(0.15, ge=0, description="Opportunity cost of locked capital")
     min_horizon_hours: float = Field(12.0, ge=0)
-    max_horizon_days: float = Field(400.0, gt=0)
+    max_horizon_days: float = Field(30.0, gt=0, description="Skip slow-resolving markets; capital stays locked too long")
+    sports_min_horizon_hours: float = Field(0.5, ge=0, description="Sports can enter closer to tip-off / resolution")
+    sports_max_horizon_days: float = Field(14.0, gt=0, description="Ignore sports markets that resolve too far out")
+    data_max_horizon_days: float = Field(30.0, gt=0, description="Data matches do not get a longer horizon than the base ceiling")
     min_price: float = Field(0.03, gt=0, lt=0.5, description="Never buy a side priced below this")
     max_price: float = Field(0.97, gt=0.5, lt=1, description="Never buy a side priced above this")
-    max_price_impact: float = Field(0.04, gt=0, le=0.25, description="Max probability move caused by our order")
+    max_price_impact: float = Field(0.05, gt=0, le=0.25, description="Max probability move caused by our order")
     require_research: bool = Field(False, description="Only trade markets with a current LLM research record")
     require_data_signal: bool = Field(True, description="Only trade markets with a current external data signal")
     min_research_tier: int = Field(0, ge=0, le=2)
     exit_edge: float = Field(0.0, description="Sell a losing position once the sale price is within this of our estimate")
     take_profit_edge: float = Field(0.015, ge=0, description="Sell a winning position once remaining edge is below this")
     adverse_move_recheck: float = Field(0.10, gt=0, description="Adverse price move that forces a fresh data lookup")
+    # Research-backed controls (fractional Kelly / ε-contamination / inventory policy).
+    contamination_epsilon: float = Field(
+        0.25, ge=0, le=0.9,
+        description="Shrink estimate toward market price (Bayes ε-contamination; scales Kelly by ~1-ε)",
+    )
+    no_trade_band: float = Field(
+        0.02, ge=0, le=0.2,
+        description="Extra edge required beyond min_edge (fee/impact/adverse-selection band)",
+    )
+    match_size_power: float = Field(
+        2.0, ge=0, le=4,
+        description="Kelly scale *= match_score**power for cross-venue matches",
+    )
+    min_match_for_entry: float = Field(
+        0.70, ge=0.2, le=0.95,
+        description="Reject cross_market entries below this match quality (live sports exempt)",
+    )
+    high_risk_categories: list[str] = Field(
+        default_factory=lambda: ["world_events", "politics", "personal"],
+        description="Categories with creator/resolution risk; sized smaller",
+    )
+    high_risk_kelly_scale: float = Field(0.35, gt=0, le=1.0, description="Extra Kelly haircut in high-risk categories")
+    force_exit_policy_violations: bool = Field(
+        True,
+        description="Sell bot positions that violate current horizon/size policy (inventory risk control)",
+    )
+    oversized_exit_multiple: float = Field(
+        1.25, ge=1.0, le=10.0,
+        description="Force-exit bot positions whose cost exceeds max_order_mana * this",
+    )
     enabled: list[str] = Field(default_factory=lambda: ["data_edge", "ensemble_edge"])
 
 

@@ -250,14 +250,23 @@ def make_config(tmp_path: Any, monkeypatch: pytest.MonkeyPatch, *, armed: bool =
         sections.setdefault("data", {"enabled": False})
         sections.setdefault(
             "strategy",
-            {"require_research": True, "require_data_signal": False, "min_research_tier": 2, "enabled": ["ensemble_edge"]},
+            {
+                "require_research": True, "require_data_signal": False, "min_research_tier": 2, "enabled": ["ensemble_edge"],
+                # Keep cycle tests focused on approval/research wiring, not the live risk haircuts.
+                "contamination_epsilon": 0.0, "no_trade_band": 0.0, "force_exit_policy_violations": False,
+                "max_horizon_days": 400.0, "data_max_horizon_days": 400.0,
+            },
         )
     else:
         sections.setdefault("research", {"enabled": False})
         sections.setdefault("data", {"enabled": True})
         sections.setdefault(
             "strategy",
-            {"require_research": False, "require_data_signal": True, "min_research_tier": 0, "enabled": ["data_edge", "ensemble_edge"]},
+            {
+                "require_research": False, "require_data_signal": True, "min_research_tier": 0, "enabled": ["data_edge", "ensemble_edge"],
+                "contamination_epsilon": 0.0, "no_trade_band": 0.0, "force_exit_policy_violations": False,
+                "max_horizon_days": 400.0, "data_max_horizon_days": 400.0, "min_match_for_entry": 0.55,
+            },
         )
     return load_config(env_file="", **sections)
 

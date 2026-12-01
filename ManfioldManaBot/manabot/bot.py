@@ -362,6 +362,10 @@ class Bot:
 
         signals: list[tuple[Signal, dict[str, Any], Estimate]] = []
         for market, research, data_signal in evaluated:
+            if data_signal is not None:
+                hydrated = await self.discovery.hydrate(market["id"])
+                if hydrated:
+                    market = hydrated
             estimate = await self._estimate(market, research, data_signal)
             book = await self.execution._book(market["id"]) if data_signal is not None else ()
             signal, reason = evaluate_entry(
@@ -396,11 +400,21 @@ class Bot:
     async def _act(self, signal: Signal, market: dict[str, Any], estimate: Estimate, state: PortfolioState, cycle_id: str, budget: CycleBudget, auto: bool, summary: dict[str, Any]) -> None:
         """Risk-check a proposal, then execute it or queue it for approval."""
         mode = state.mode
+        # Always re-hydrate before risk so price_ts is fresh (queue rows can be minutes old).
+        fresh = await self.discovery.hydrate(signal.market_id)
+        if fresh:
+            market = fresh
         intent = OrderIntent(
             market_id=signal.market_id, side=signal.side, kind=signal.kind, amount=signal.amount, shares=signal.shares,
             strategy=signal.strategy, category=signal.category, cluster_id=signal.cluster_id,
         )
         decision = self.risk.check(intent, state, market, budget=budget, api_failures=self.client.consecutive_failures)
+        if not decision.allowed and "old" in (decision.reason or "") and "price" in (decision.reason or ""):
+            # One retry after a failed/empty hydrate left a stale price_ts.
+            retry = await self.discovery.hydrate(signal.market_id)
+            if retry:
+                market = retry
+                decision = self.risk.check(intent, state, market, budget=budget, api_failures=self.client.consecutive_failures)
         if not decision.allowed:
             summary["blocked"] += 1
             self._record(cycle_id, mode, market, estimate, signal=signal, status="blocked", reason=f"risk: {decision.reason}")

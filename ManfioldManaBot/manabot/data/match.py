@@ -143,8 +143,41 @@ def polarity_conflict(a: str, b: str) -> bool:
     return bool(_NEGATION.search(a or "")) != bool(_NEGATION.search(b or ""))
 
 
+# War / geopolitics vs sports fixtures share country names ("Ukraine") and must not match.
+_WAR_GEO = re.compile(
+    r"\b(war|russo|invasion|invade|ceasefire|troops|missile|nato|putin|zelensky|donbas|crimea|"
+    r"geopolitic|armed conflict|front.?line|territory)\b",
+    re.IGNORECASE,
+)
+_SPORTS_FIXTURE = re.compile(
+    r"\b(vs\.?|v\.|@|fifa|uefa|wwc|premier league|champions league|world cup|nfl|nba|mlb|nhl|"
+    r"kickoff|moneyline|handicap|spread|over/?under|match day|fixtures?)\b",
+    re.IGNORECASE,
+)
+_SPORTS_URL = re.compile(
+    r"(wwc|uefa|fifa|nfl|nba|mlb|nhl|epl|soccer|football|premier|champions-league|"
+    r"-\d{4}-\d{2}-\d{2}-[a-z]{3}$|[a-z]{3}-[a-z]{3}-\d{4})",
+    re.IGNORECASE,
+)
+
+
+def domain_conflict(manifold_question: str, external: ExternalMarket) -> bool:
+    """True when one side is war/geopolitics and the other looks like a sports fixture."""
+    a, b = manifold_question or "", external.question or ""
+    url = external.url or ""
+    a_war, b_war = bool(_WAR_GEO.search(a)), bool(_WAR_GEO.search(b))
+    a_sport = bool(_SPORTS_FIXTURE.search(a))
+    b_sport = bool(_SPORTS_FIXTURE.search(b)) or bool(_SPORTS_URL.search(url))
+    # "Will Ukraine win on DATE" sports markets rarely say "war"; treat date-win + sports URL as sport.
+    if not b_sport and re.search(r"\bwin on\b", b, re.IGNORECASE) and not b_war:
+        b_sport = bool(_SPORTS_URL.search(url)) or bool(re.search(r"\b(england|france|germany|spain|brazil)\b", b, re.I))
+    return (a_war and b_sport and not b_war) or (b_war and a_sport and not a_war)
+
+
 def match_score(manifold_question: str, external: ExternalMarket) -> float:
     """0..1 similarity, with a hard zero when deadlines clearly disagree."""
+    if domain_conflict(manifold_question, external):
+        return 0.0
     d1, d2 = extract_deadline(manifold_question), extract_deadline(external.question)
     if d1 and d2 and not d1.compatible(d2):
         return 0.0

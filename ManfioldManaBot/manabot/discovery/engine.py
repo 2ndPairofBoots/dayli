@@ -67,9 +67,13 @@ def eligibility(market: dict[str, Any], config: AppConfig, now: float, own_user_
     if not close or close <= now:
         return "closed"
     horizon = close - now
-    if horizon < strat.min_horizon_hours * 3600:
+    category = market.get("category") or "other"
+    # Discovery uses a wide window; evaluate_entry tightens further (esp. without data).
+    min_h = strat.sports_min_horizon_hours if category == "sports" else strat.min_horizon_hours
+    max_d = strat.sports_max_horizon_days if category == "sports" else max(strat.max_horizon_days, strat.data_max_horizon_days)
+    if horizon < min_h * 3600:
         return "closing_too_soon"
-    if horizon > strat.max_horizon_days * DAY:
+    if horizon > max_d * DAY:
         return "too_far_out"
     prob = market.get("prob")
     if prob is None or not (market.get("pool_yes") and market.get("pool_no") and market.get("p")):

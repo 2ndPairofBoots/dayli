@@ -282,9 +282,9 @@ async function viewOverview() {
   if (o.halts && o.halts.length) root.appendChild(note("New entries are blocked: " + o.halts.join("; "), true));
   if (o.notes && o.notes.length) root.appendChild(note(o.notes.join(" "), true));
   root.appendChild(h("div", { class: "grid cards" },
-    card("Net worth", mana(o.net_worth), o.total_return !== null ? spct(o.total_return) + " since start" : null, tone(o.total_return)),
+    card("Net worth", mana(o.net_worth), o.total_return !== null ? spct(o.total_return) + " since start" : (o.mode === "live" ? "Manifold balance + investment" : null), tone(o.total_return)),
     card("Cash", mana(o.balance), "reserve " + mana(o.limits.cash_reserve.limit)),
-    card("At risk", mana(o.at_risk), pct(o.utilization) + " of net worth"),
+    card("At risk", mana(o.at_risk), (o.mode === "live" ? "Manifold investment value · " : "") + pct(o.utilization) + " of net worth"),
     card("Unrealised P&L", signed(o.unrealized_pnl), "open positions, marked to market", tone(o.unrealized_pnl)),
     card("Realised P&L", signed(o.realized_pnl), "closed and resolved", tone(o.realized_pnl)),
     card("Drawdown", pct(o.drawdown), "from peak " + mana(o.peak_net_worth), o.drawdown > 0.05 ? "bad" : ""),

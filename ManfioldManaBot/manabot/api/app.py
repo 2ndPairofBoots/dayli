@@ -257,7 +257,8 @@ def create_app(bot: Bot, *, run_loop: bool = True, token: str | None = None) -> 
         markets = {p.market_id: p.exposure for p in state.positions}
         return {
             "mode": state.mode, "ts": state.ts, "data_ok": state.data_ok, "notes": state.notes,
-            "balance": state.balance, "net_worth": nw, "reported_net_worth": state.reported_net_worth, "position_value": state.position_value,
+            "balance": state.balance, "net_worth": nw, "reported_net_worth": state.reported_net_worth,
+            "investment_value": state.investment_value, "position_value": state.position_value,
             "invested": state.invested, "loans": state.loans, "available_cash": state.available_cash, "at_risk": state.at_risk,
             "utilization": state.utilization, "unrealized_pnl": state.unrealized_pnl, "realized_pnl": state.realized_pnl,
             "drawdown": state.drawdown, "daily_loss": state.daily_loss, "peak_net_worth": state.peak_net_worth,

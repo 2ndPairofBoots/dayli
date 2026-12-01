@@ -16,7 +16,8 @@ from manabot.data.polymarket import PolymarketClient
 from manabot.data.prices import PriceClient
 from manabot.data.sports import SportsbookClient
 from manabot.estimation.ensemble import EstimationEngine
-from manabot.strategy.signals import evaluate_entry
+from manabot.portfolio.state import PortfolioState, PositionView
+from manabot.strategy.signals import evaluate_entry, evaluate_exit
 
 from .conftest import FakeLLM, make_config, news_transport
 
@@ -52,6 +53,17 @@ def test_best_match_prefers_same_deadline_and_rejects_weak_overlap():
     leave = "Will Chuck Schumer stop being Senate Democratic Leader before the end of 2026?"
     become = ExternalMarket("polymarket", "x", "Will Chuck Schumer be the next Senate Majority Leader?", 0.8)
     assert best_match(leave, [become], min_score=0.40) is None
+
+    # War market must not match a soccer "Ukraine win" Polymarket (the Nov 27 live miss).
+    war = "Will Ukraine win the Russo-Ukrainian War?"
+    soccer = ExternalMarket(
+        "polymarket",
+        "0xsoccer",
+        "Will Ukraine win on 2026-12-01?",
+        0.04,
+        url="https://polymarket.com/event/wwcquefa-ukr-eng-2026-12-01-ukr",
+    )
+    assert best_match(war, [soccer], min_score=0.40) is None
 
 
 def test_ensemble_moves_toward_external_data(store, config):
@@ -320,3 +332,32 @@ async def test_live_sports_signal_allows_short_horizon(store, config):
     proposal, reason = evaluate_entry(market, est, state, config)
     assert reason == "" and proposal is not None
     assert proposal.details.get("data_source") == "sportsbook" or est.components["data"]["kind"] == "live_sports"
+
+
+def test_policy_exit_sells_oversized_bot_inventory(store, config):
+    """Research inventory rule: flatten legacy bets larger than current max_order_mana."""
+    config = config.model_copy(
+        update={
+            "risk": config.risk.model_copy(update={"max_order_mana": 150.0}),
+            "strategy": config.strategy.model_copy(
+                update={"force_exit_policy_violations": True, "oversized_exit_multiple": 1.25, "require_data_signal": True}
+            ),
+        }
+    )
+    market = {
+        "id": "ukraine",
+        "prob": 0.30,
+        "category": "world_events",
+        "question": "Will Ukraine win the Russo-Ukrainian War?",
+        "close_time": time.time() + 20 * 86400,
+        "pool_yes": 5000.0,
+        "pool_no": 5000.0,
+        "p": 0.5,
+    }
+    position = PositionView(
+        market_id="ukraine", question=market["question"], side="NO", shares=5000.0,
+        cost_basis=3573.0, value=3500.0, price=0.70, source="bot", category="world_events",
+    )
+    est = EstimationEngine(store, config).estimate(market, None, persist=False)
+    signal = evaluate_exit(position, market, est, config)
+    assert signal is not None and signal.kind == "sell" and signal.reason == "policy_oversized"

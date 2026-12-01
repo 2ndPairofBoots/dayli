@@ -161,9 +161,12 @@ class PortfolioManager:
         commitment = float(
             self.store.scalar("SELECT COALESCE(SUM(amount - filled_amount), 0) FROM orders WHERE mode = 'live' AND status = 'resting'", default=0.0)
         )
+        # Manifold's investmentValue is already net of loans; do not subtract loan_total again.
+        investment_value = float(portfolio.investment_value)
+        reported_nw = float(portfolio.balance) + investment_value
         state = PortfolioState(
             mode="live", ts=now, balance=float(me.balance), positions=positions, loans=float(portfolio.loan_total),
-            open_order_commitment=commitment, reported_net_worth=float(portfolio.balance + portfolio.investment_value),
+            open_order_commitment=commitment, reported_net_worth=reported_nw, investment_value=investment_value,
         )
         state.realized_pnl = (state.net_worth - float(me.total_deposits)) - state.unrealized_pnl
         if not observe:

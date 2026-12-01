@@ -39,6 +39,8 @@ class SizingParams:
     min_order_mana: float = 5.0
     max_position_frac: float = 0.05
     fee_rate: float = 0.0
+    no_trade_band: float = 0.0  # extra edge required (adverse selection / friction)
+    kelly_scale: float = 1.0  # match/category haircut on top of kelly_multiplier
 
 
 @dataclass
@@ -101,8 +103,9 @@ def size_entry(
     if not params.min_price <= price <= params.max_price:
         out.reason = "price_out_of_range"
         return out
-    if out.edge < params.min_edge:
-        out.reason = "edge_below_minimum"
+    required_edge = params.min_edge + max(0.0, params.no_trade_band)
+    if out.edge < required_edge:
+        out.reason = "edge_below_minimum" if out.edge < params.min_edge else "inside_no_trade_band"
         return out
     if out.edge_cons <= 0:
         out.reason = "edge_within_uncertainty"
@@ -127,8 +130,9 @@ def size_entry(
         return out
 
     full_kelly = kelly_fraction(p_cons, price)
-    amount = full_kelly * params.kelly_multiplier * bankroll
-    out.limits.append("kelly")
+    scale = max(0.0, min(1.0, params.kelly_scale))
+    amount = full_kelly * params.kelly_multiplier * scale * bankroll
+    out.limits.append("kelly" if scale >= 0.999 else "kelly_scaled")
 
     def cap(value: float, name: str) -> None:
         nonlocal amount
@@ -147,7 +151,8 @@ def size_entry(
 
     amount = float(int(amount))  # whole mana
     if amount < params.min_order_mana:
-        out.reason = "size_below_minimum"
+        lim = out.limits[-1] if out.limits else "kelly"
+        out.reason = f"size_below_minimum:{lim}"
         return out
 
     execution, _ = simulate_buy(pool, side, amount, book=book, fee_rate=params.fee_rate, exclude_user=exclude_user)

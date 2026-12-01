@@ -220,7 +220,16 @@ class EstimationEngine:
             shift = math.copysign(max_shift, shift)
         prob = sigmoid(l_mkt + shift)
         prob = min(float(params["prob_ceil"]), max(float(params["prob_floor"]), prob))
+        # ε-contamination: shrink toward the market (Bayes justification for fractional Kelly).
+        eps = float(getattr(self.config.strategy, "contamination_epsilon", 0.0) or 0.0)
+        if eps > 0 and has_external:
+            raw = prob
+            prob = (1.0 - eps) * prob + eps * p_mkt
+            assumptions.append(f"ε-contamination shrink {eps:.2f}: {raw:.3f} → {prob:.3f} toward market {p_mkt:.3f}.")
+            components["contamination"] = {"epsilon": round(eps, 3), "raw_prob": round(raw, 4), "shrunk_prob": round(prob, 4)}
         sigma_terms.append(WEIGHT_UNCERTAINTY * abs(prob - p_mkt))
+        if eps > 0:
+            sigma_terms.append(0.5 * eps * abs(prob - p_mkt) + 0.01 * eps)
         sigma = min(SIGMA_MAX, max(SIGMA_MIN, math.sqrt(sum(t * t for t in sigma_terms))))
 
         estimate = Estimate(

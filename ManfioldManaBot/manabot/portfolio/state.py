@@ -59,16 +59,20 @@ class PortfolioState:
     realized_pnl: float = 0.0
     peak_net_worth: float = 0.0
     day_start_net_worth: float = 0.0
-    reported_net_worth: float | None = None  # as reported by Manifold, when available
+    reported_net_worth: float | None = None  # Manifold: balance + investmentValue
+    investment_value: float | None = None  # Manifold portfolio investmentValue (net of loans)
     data_ok: bool = True
     notes: list[str] = field(default_factory=list)
 
     @property
     def position_value(self) -> float:
+        """Mark-to-market of shares from per-contract metrics (gross; loans are separate)."""
         return sum(p.value for p in self.positions)
 
     @property
     def invested(self) -> float:
+        if self.investment_value is not None:
+            return max(0.0, self.investment_value)
         return sum(p.cost_basis for p in self.positions)
 
     @property
@@ -77,14 +81,16 @@ class PortfolioState:
 
     @property
     def net_worth(self) -> float:
-        """Balance plus positions minus loans. The lower of our figure and Manifold's is used."""
-        own = self.balance + self.position_value - self.loans
+        """Account equity. Live uses Manifold's balance + investmentValue (loans already netted there)."""
         if self.reported_net_worth is not None:
-            return min(own, self.reported_net_worth)
-        return own
+            return self.reported_net_worth
+        return self.balance + self.position_value - self.loans
 
     @property
     def at_risk(self) -> float:
+        """Capital tied up in positions (Manifold investmentValue when live) plus resting orders."""
+        if self.investment_value is not None:
+            return max(0.0, self.investment_value) + self.open_order_commitment
         return sum(p.at_risk for p in self.positions) + self.open_order_commitment
 
     @property

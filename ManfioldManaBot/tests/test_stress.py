@@ -31,6 +31,21 @@ def test_empty_portfolio_reports_nothing_at_risk():
     assert report["concentration"]["positions"] == 0 and report["scenarios"] == [] and report["monte_carlo"]["sims"] == 0
 
 
+def test_live_portfolio_uses_manifold_reported_net_worth_and_investment():
+    """Dashboard NW / at-risk should match Manifold balance + investmentValue (loans already netted)."""
+    positions = [_pos("m1", 900, cost=800), _pos("m2", 200, cost=150)]  # gross marks != Manifold investment
+    state = PortfolioState(
+        mode="live", ts=time.time(), balance=12_400.0, positions=positions, loans=400.0,
+        open_order_commitment=10.0, reported_net_worth=13_045.0, investment_value=644.0,
+    )
+    assert state.net_worth == pytest.approx(13_045.0)
+    assert state.at_risk == pytest.approx(654.0)  # investmentValue + resting orders
+    assert state.invested == pytest.approx(644.0)
+    # Without Manifold fields, fall back to local marks − loans
+    paper = PortfolioState(mode="paper", ts=time.time(), balance=12_400.0, positions=positions, loans=400.0)
+    assert paper.net_worth == pytest.approx(12_400.0 + 1_100.0 - 400.0)
+
+
 def test_concentration_counts_correlated_positions_as_fewer_bets():
     spread = _state([_pos(f"m{i}", 100, category=f"c{i}") for i in range(10)])
     clustered = _state([_pos(f"m{i}", 100, cluster="one-event") for i in range(10)])

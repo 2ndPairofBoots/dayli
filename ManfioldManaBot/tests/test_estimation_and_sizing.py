@@ -86,6 +86,8 @@ def test_registry_versions_activate_and_roll_back(store, config):
 
 
 def test_stat_model_is_used_only_when_active_and_given_history(store, config):
+    # Disable ε-contamination so the logit shift equals the model contribution exactly.
+    config = config.model_copy(update={"strategy": config.strategy.model_copy(update={"contamination_epsilon": 0.0})})
     registry = ModelRegistry(store)
     names = list(FEATURE_NAMES)
     coef = [0.0] * len(names)
@@ -173,7 +175,7 @@ def test_order_never_pushes_the_price_past_the_conservative_estimate():
         assert out.prob_after <= 0.47 + 1e-9
         assert out.limits[-1] == "price_impact"
     else:
-        assert out.reason in ("size_below_minimum", "ev_below_minimum")
+        assert out.reason == "ev_below_minimum" or out.reason.startswith("size_below_minimum")
 
 
 def test_ev_accounts_for_slippage_and_hurdle_rate():
@@ -190,6 +192,41 @@ def test_caller_limit_and_minimum_size():
     out = size_entry(p_yes=0.60, sigma=0.03, pool=POOL, bankroll=10_000, params=PARAMS, max_amount=40)
     assert out.ok and out.amount == 40 and out.limits[-1] == "caller_limit"
     tiny = size_entry(p_yes=0.60, sigma=0.03, pool=POOL, bankroll=10_000, params=PARAMS, max_amount=3)
-    assert not tiny.ok and tiny.reason == "size_below_minimum"
+    assert not tiny.ok and tiny.reason.startswith("size_below_minimum")
     broke = size_entry(p_yes=0.60, sigma=0.03, pool=POOL, bankroll=0, params=PARAMS)
     assert not broke.ok
+
+
+def test_no_trade_band_and_kelly_scale_reduce_aggression():
+    loose = SizingParams(
+        min_edge=0.06, uncertainty_z=1.0, min_ev_per_mana=0.02, max_price_impact=0.25,
+        kelly_multiplier=0.25, max_order_mana=10_000, max_position_frac=1.0,
+    )
+    full = size_entry(p_yes=0.60, sigma=0.03, pool=POOL, bankroll=10_000, params=loose)
+    banded = size_entry(
+        p_yes=0.55, sigma=0.02, pool=POOL, bankroll=10_000,
+        params=SizingParams(**{**loose.__dict__, "min_edge": 0.06, "no_trade_band": 0.20}),
+    )
+    assert not banded.ok and banded.reason == "inside_no_trade_band"
+    scaled = size_entry(
+        p_yes=0.60, sigma=0.03, pool=POOL, bankroll=10_000,
+        params=SizingParams(**{**loose.__dict__, "kelly_scale": 0.25}),
+    )
+    assert full.ok and scaled.ok and scaled.amount < full.amount
+    assert "kelly_scaled" in scaled.limits
+
+
+def test_contamination_shrinks_external_estimate_toward_market(store, config):
+    from manabot.data.models import DataSignal
+
+    config = config.model_copy(update={"strategy": config.strategy.model_copy(update={"contamination_epsilon": 0.4, "require_research": False})})
+    engine = EstimationEngine(store, config)
+    signal = DataSignal(
+        market_id="m1", source="polymarket", kind="cross_market", yes_prob=0.10, match_score=0.9,
+        external_id="x", external_question="Will X happen?", liquidity=50_000, as_of=time.time(),
+    )
+    raw_cfg = config.model_copy(update={"strategy": config.strategy.model_copy(update={"contamination_epsilon": 0.0})})
+    raw = EstimationEngine(store, raw_cfg).estimate(MARKET, None, data_signal=signal, persist=False)
+    shrunk = engine.estimate(MARKET, None, data_signal=signal, persist=False)
+    assert "contamination" in shrunk.components
+    assert abs(shrunk.prob - 0.40) < abs(raw.prob - 0.40)

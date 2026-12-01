@@ -49,18 +49,48 @@ class Signal:
         return asdict(self)
 
 
-def sizing_params(config: AppConfig, *, live_sports: bool = False) -> SizingParams:
+def sizing_params(
+    config: AppConfig,
+    *,
+    live_sports: bool = False,
+    has_data: bool = False,
+    match_score: float | None = None,
+    category: str = "other",
+) -> SizingParams:
     s, r = config.strategy, config.risk
     # Live ESPN edges are short-lived; use a lighter EV / uncertainty hurdle so size clears.
-    min_edge = min(s.min_edge, 0.025) if live_sports else s.min_edge
-    uncertainty_z = min(s.uncertainty_z, 0.5) if live_sports else s.uncertainty_z
-    min_ev = min(s.min_ev_per_mana, 0.02) if live_sports else s.min_ev_per_mana
+    if live_sports:
+        min_edge = min(s.min_edge, 0.025)
+        uncertainty_z = min(s.uncertainty_z, 0.5)
+        min_ev = min(s.min_ev_per_mana, 0.02)
+        impact = min(0.06, s.max_price_impact + 0.01)
+        hurdle = 0.0
+        band = 0.0
+    elif has_data:
+        min_edge = min(s.min_edge, 0.05)
+        uncertainty_z = min(s.uncertainty_z, 0.75)
+        min_ev = min(s.min_ev_per_mana, 0.025)
+        impact = min(0.06, s.max_price_impact + 0.01)
+        hurdle = s.hurdle_annual_return
+        band = s.no_trade_band
+    else:
+        min_edge, uncertainty_z, min_ev, impact, hurdle = s.min_edge, s.uncertainty_z, s.min_ev_per_mana, s.max_price_impact, s.hurdle_annual_return
+        band = s.no_trade_band
+    # Match-quality Kelly (weak cross-venue matches must not size like sure things).
+    kelly_scale = 1.0
+    if has_data and not live_sports and match_score is not None:
+        kelly_scale *= max(0.0, min(1.0, float(match_score))) ** s.match_size_power
+    if category in s.high_risk_categories and not live_sports:
+        kelly_scale *= s.high_risk_kelly_scale
+        min_edge = max(min_edge, s.min_edge + 0.01)
+        band = max(band, s.no_trade_band)
     return SizingParams(
         min_edge=min_edge, uncertainty_z=uncertainty_z, min_ev_per_mana=min_ev,
-        hurdle_annual_return=0.0 if live_sports else s.hurdle_annual_return,
+        hurdle_annual_return=hurdle,
         min_price=s.min_price, max_price=s.max_price,
-        max_price_impact=s.max_price_impact, kelly_multiplier=r.kelly_multiplier, max_order_mana=r.max_order_mana,
+        max_price_impact=impact, kelly_multiplier=r.kelly_multiplier, max_order_mana=r.max_order_mana,
         min_order_mana=r.min_order_mana, max_position_frac=r.max_position_frac, fee_rate=config.execution.paper_fee_rate,
+        no_trade_band=band, kelly_scale=kelly_scale,
     )
 
 
@@ -113,19 +143,36 @@ def evaluate_entry(
     horizon = horizon_days(market, now)
     data_meta = estimate.components.get("data") or {}
     live_sports = data_meta.get("kind") == "live_sports"
-    # In-play game markets close soon; allow a shorter horizon when the signal is live_sports.
-    min_horizon_hours = (
-        config.data.live_games_min_horizon_hours if live_sports and config.data.live_games_enabled else strat.min_horizon_hours
-    )
+    category = market.get("category") or "other"
+    match_score = data_meta.get("match_score")
+    # Cross-venue matches need high similarity; sports fixtures matched to geopolitics already score 0.
+    if has_data and not live_sports and match_score is not None and float(match_score) < strat.min_match_for_entry:
+        return None, "weak_data_match"
+    # Specialize horizons: live sports can be minutes out; everything else stays short-dated.
+    if live_sports and config.data.live_games_enabled:
+        min_horizon_hours = config.data.live_games_min_horizon_hours
+        max_horizon_days = strat.sports_max_horizon_days
+    elif category == "sports":
+        min_horizon_hours = strat.sports_min_horizon_hours
+        max_horizon_days = strat.sports_max_horizon_days
+    elif has_data:
+        min_horizon_hours = strat.min_horizon_hours
+        max_horizon_days = max(strat.max_horizon_days, strat.data_max_horizon_days)
+    else:
+        min_horizon_hours = strat.min_horizon_hours
+        max_horizon_days = strat.max_horizon_days
     if horizon is not None:
         if horizon * 24 < min_horizon_hours:
             return None, "closing_too_soon"
-        if horizon > strat.max_horizon_days:
+        if horizon > max_horizon_days:
             return None, "too_far_out"
 
     sizing = size_entry(
         p_yes=estimate.prob, sigma=estimate.sigma, pool=pool, bankroll=state.net_worth,
-        params=sizing_params(config, live_sports=live_sports),
+        params=sizing_params(
+            config, live_sports=live_sports, has_data=has_data,
+            match_score=None if match_score is None else float(match_score), category=category,
+        ),
         horizon_days=horizon, book=book, exclude_user=own_user_id,
     )
     held = state.position(market["id"])
@@ -163,6 +210,7 @@ def evaluate_exit(
     *,
     book: Sequence[BookOrder] = (),
     own_user_id: str | None = None,
+    now: float | None = None,
 ) -> Signal | None:
     """Propose selling a bot-managed position when our own estimate no longer supports holding it.
 
@@ -170,17 +218,14 @@ def evaluate_exit(
     estimate means the position got *more* attractive; what should trigger a sale is
     the estimate changing (new evidence) or the price rising to meet it. Adverse moves
     instead force fresh research, which then feeds this function.
+
+    Separately, inventory/risk-policy exits flatten positions that violate the *current*
+    horizon or size rules (e.g. legacy oversized bets after caps were restored).
     """
     if position.source != "bot" or not position.binary or position.shares <= 0:
         return None
+    now = now or time.time()
     strat = config.strategy
-    # Do not exit on an estimate that is just the market price echoed back.
-    if strat.require_data_signal and "data" not in estimate.components:
-        return None
-    if strat.require_research and estimate.research_tier < 1 and "data" not in estimate.components:
-        return None
-    if estimate.components.keys() <= {"market"}:
-        return None
     pool = market_pool(market)
     if pool is None:
         return None
@@ -188,24 +233,49 @@ def evaluate_exit(
     if proceeds <= 0:
         return None
     sale_price = proceeds / position.shares
-    p_side = estimate.side_prob(position.side)
     entry_price = position.cost_basis / position.shares if position.shares > 0 else position.price
+    category = position.category or market.get("category") or "other"
+
+    def _sell(reason: str, edge: float) -> Signal:
+        return Signal(
+            market_id=position.market_id, strategy=position.strategy or "exit", kind="sell", side=position.side,
+            market_prob=pool.prob, est_prob=estimate.prob, sigma=estimate.sigma, edge=edge,
+            ev_per_mana=0.0, ev_conservative=0.0, kelly_fraction=0.0, amount=proceeds, shares=position.shares,
+            avg_price=sale_price, score=1.0, reason=reason, question=position.question,
+            category=category, cluster_id=position.cluster_id, estimate_id=estimate.id,
+            details={
+                "entry_price": round(entry_price, 4), "sale_price": round(sale_price, 4),
+                "our_prob_for_side": round(estimate.side_prob(position.side), 4),
+                "pnl": round(proceeds - position.cost_basis, 2), "prob_after": round(execution.prob_after, 4),
+            },
+        )
+
+    # Inventory / policy exits (Avellaneda-style: don't warehouse risk outside the mandate).
+    if strat.force_exit_policy_violations:
+        horizon = horizon_days(market, now)
+        max_h = strat.sports_max_horizon_days if category == "sports" else strat.max_horizon_days
+        if horizon is not None and horizon > max_h:
+            return _sell("policy_horizon", estimate.side_prob(position.side) - sale_price)
+        limit = config.risk.max_order_mana * strat.oversized_exit_multiple
+        if position.cost_basis > limit:
+            return _sell("policy_oversized", estimate.side_prob(position.side) - sale_price)
+        if category in strat.high_risk_categories and position.cost_basis > config.risk.max_order_mana:
+            return _sell("policy_high_risk_size", estimate.side_prob(position.side) - sale_price)
+
+    # Do not exit on an estimate that is just the market price echoed back.
+    if strat.require_data_signal and "data" not in estimate.components:
+        return None
+    if strat.require_research and estimate.research_tier < 1 and "data" not in estimate.components:
+        return None
+    if estimate.components.keys() <= {"market", "contamination"}:
+        return None
+    p_side = estimate.side_prob(position.side)
     winning = sale_price > entry_price
     threshold = strat.take_profit_edge if winning else strat.exit_edge
     remaining_edge = p_side - sale_price
     if remaining_edge > threshold:
         return None
-    return Signal(
-        market_id=position.market_id, strategy=position.strategy or "exit", kind="sell", side=position.side,
-        market_prob=pool.prob, est_prob=estimate.prob, sigma=estimate.sigma, edge=remaining_edge,
-        ev_per_mana=0.0, ev_conservative=0.0, kelly_fraction=0.0, amount=proceeds, shares=position.shares,
-        avg_price=sale_price, score=1.0, reason="take_profit" if winning else "edge_gone", question=position.question,
-        category=position.category, cluster_id=position.cluster_id, estimate_id=estimate.id,
-        details={
-            "entry_price": round(entry_price, 4), "sale_price": round(sale_price, 4), "our_prob_for_side": round(p_side, 4),
-            "pnl": round(proceeds - position.cost_basis, 2), "prob_after": round(execution.prob_after, 4),
-        },
-    )
+    return _sell("take_profit" if winning else "edge_gone", remaining_edge)
 
 
 def rank_signals(signals: list[Signal], state: PortfolioState, config: AppConfig) -> list[Signal]:
