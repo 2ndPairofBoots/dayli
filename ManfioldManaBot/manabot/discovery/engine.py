@@ -405,8 +405,127 @@ class DiscoveryEngine:
                 count += 1
         return count
 
+    def upsert_sports_answer_row(self, row: dict[str, Any]) -> None:
+        """Persist a synthetic BINARY row for one ManifoldSports multi-choice answer."""
+        now = float(row.get("price_ts") or row.get("last_seen_ts") or time.time())
+        payload = {
+            "id": row["id"],
+            "question": (row.get("question") or "")[:500],
+            "url": row.get("url") or "",
+            "slug": row.get("slug") or "",
+            "creator_id": row.get("creator_id") or "",
+            "creator_username": row.get("creator_username") or "ManifoldSports",
+            "outcome_type": "BINARY",
+            "mechanism": "cpmm-1",
+            "token": row.get("token") or "MANA",
+            "created_time": row.get("created_time"),
+            "close_time": row.get("close_time"),
+            "is_resolved": int(bool(row.get("is_resolved"))),
+            "resolution": row.get("resolution"),
+            "resolution_prob": row.get("resolution_prob"),
+            "resolution_time": row.get("resolution_time"),
+            "prob": row.get("prob"),
+            "pool_yes": row.get("pool_yes"),
+            "pool_no": row.get("pool_no"),
+            "p": row.get("p") if row.get("p") is not None else 0.5,
+            "total_liquidity": row.get("total_liquidity"),
+            "volume": float(row.get("volume") or 0),
+            "volume_24h": float(row.get("volume_24h") or 0),
+            "unique_bettors": int(row.get("unique_bettors") or 0),
+            "last_bet_time": row.get("last_bet_time"),
+            "last_updated_time": row.get("last_updated_time"),
+            "group_slugs": row.get("group_slugs") if isinstance(row.get("group_slugs"), str) else "[]",
+            "description": row.get("description") or "",
+            "has_details": 1,
+            "category": "sports",
+            "now": now,
+        }
+        self.store.execute(
+            """
+            INSERT INTO markets (id, question, url, slug, creator_id, creator_username, outcome_type, mechanism, token,
+                created_time, close_time, is_resolved, resolution, resolution_prob, resolution_time, prob, pool_yes,
+                pool_no, p, total_liquidity, volume, volume_24h, unique_bettors, last_bet_time, last_updated_time,
+                group_slugs, description, has_details, category, cluster_id, eligible, flags, first_seen_ts, last_seen_ts, price_ts)
+            VALUES (:id, :question, :url, :slug, :creator_id, :creator_username, :outcome_type, :mechanism, :token,
+                :created_time, :close_time, :is_resolved, :resolution, :resolution_prob, :resolution_time, :prob,
+                :pool_yes, :pool_no, :p, :total_liquidity, :volume, :volume_24h, :unique_bettors, :last_bet_time,
+                :last_updated_time, :group_slugs, :description, :has_details, :category, :id, 1, '["manifold_sports","sports_answer"]',
+                :now, :now, :now)
+            ON CONFLICT(id) DO UPDATE SET
+                question = excluded.question, url = excluded.url, slug = excluded.slug,
+                close_time = excluded.close_time, is_resolved = excluded.is_resolved,
+                prob = COALESCE(excluded.prob, markets.prob),
+                pool_yes = COALESCE(excluded.pool_yes, markets.pool_yes),
+                pool_no = COALESCE(excluded.pool_no, markets.pool_no),
+                p = COALESCE(excluded.p, markets.p),
+                total_liquidity = COALESCE(excluded.total_liquidity, markets.total_liquidity),
+                volume = excluded.volume, unique_bettors = excluded.unique_bettors,
+                category = 'sports', eligible = 1, has_details = 1,
+                last_seen_ts = excluded.last_seen_ts,
+                price_ts = CASE WHEN excluded.prob IS NULL THEN markets.price_ts ELSE excluded.price_ts END
+            """,
+            payload,
+        )
+        # Keep cluster_id = parent contract for concentration limits.
+        parent = row.get("parent_contract_id") or row.get("cluster_id")
+        if parent:
+            self.store.execute("UPDATE markets SET cluster_id = ? WHERE id = ?", (parent, row["id"]))
+
     async def hydrate(self, market_id: str) -> dict[str, Any] | None:
         """Refresh one market with full details and a fresh price. Returns the stored row."""
+        from ..manifold.sports import answer_row_from_game, is_answer_market_id, split_answer_market_id
+
+        if is_answer_market_id(market_id):
+            contract_id, answer_id = split_answer_market_id(market_id)
+            if not contract_id or not answer_id:
+                return None
+            try:
+                raw = await self.client._get(f"/v0/market/{contract_id}")
+            except ManifoldAPIError as exc:
+                log.warning("hydrate sports answer %s failed: %s", market_id, exc)
+                return None
+            if not isinstance(raw, dict):
+                return None
+            answers_list = raw.get("answers") if isinstance(raw.get("answers"), list) else []
+            detail = next((a for a in answers_list if isinstance(a, dict) and str(a.get("id")) == answer_id), None)
+            if not detail:
+                return None
+            team = str(detail.get("text") or detail.get("shortText") or "").strip()
+            others = [
+                str(a.get("text") or "").strip()
+                for a in answers_list
+                if isinstance(a, dict) and str(a.get("id")) != answer_id and not a.get("isOther")
+                and str(a.get("text") or "").strip().lower() not in ("draw", "tie")
+            ]
+            opponent = others[0] if others else "Opponent"
+            game = {
+                "id": contract_id,
+                "slug": raw.get("slug") or contract_id,
+                "creatorUsername": raw.get("creatorUsername") or "ManifoldSports",
+                "question": raw.get("question") or "",
+                "closeTime": raw.get("closeTime"),
+                "startTime": raw.get("sportsStartTimestamp") or raw.get("closeTime"),
+                "status": "live",
+                "isResolved": bool(raw.get("isResolved")),
+                "volume": raw.get("volume") or 0,
+                "uniqueBettorCount": raw.get("uniqueBettorCount") or 0,
+                "sportsEventId": raw.get("sportsEventId") or "",
+                "league": raw.get("sportsLeague") or "",
+                "home": {"name": team, "answerId": answer_id, "prob": detail.get("probability")},
+                "away": {"name": opponent, "answerId": "", "prob": None},
+            }
+            row = answer_row_from_game(game, "home", answer_detail=detail)
+            if not row:
+                return None
+            self.upsert_sports_answer_row(row)
+            stored = self.get_market(market_id)
+            if stored:
+                stored["parent_contract_id"] = contract_id
+                stored["answer_id"] = answer_id
+                stored["sports_team"] = team
+                stored["sports_opponent"] = opponent
+            return stored
+
         try:
             market = await self.client.get_market(market_id)
         except ManifoldAPIError as exc:

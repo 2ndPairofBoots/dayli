@@ -19,7 +19,7 @@ from manabot.config import PROJECT_ROOT
 from .conftest import FakeLLM, FakeManifold, make_config, news_transport
 
 PATHS = [
-    "/api/status", "/api/overview", "/api/positions", "/api/positions/closed", "/api/opportunities", "/api/opportunities?status=pending_approval",
+    "/api/status", "/api/overview", "/api/positions", "/api/positions/closed", "/api/transactions", "/api/opportunities", "/api/opportunities?status=pending_approval",
     "/api/markets?limit=40", "/api/performance", "/api/backtest", "/api/research", "/api/research/m-launch", "/api/risk", "/api/config", "/api/models",
     "/api/events?limit=80", "/api/audit?limit=80",
 ]

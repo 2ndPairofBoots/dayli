@@ -368,11 +368,14 @@ class ExecutionEngine:
 
     async def _verify(self, market_id: str, bet: Bet) -> Bet:
         """Re-read a just-placed bet from the account's history so recorded fills match Manifold's."""
+        from ..manifold.sports import split_answer_market_id
+
         user_id = self.portfolio.user_id
         if not user_id or not bet.id:
             return bet
+        contract_id, _ = split_answer_market_id(market_id)
         try:
-            recent = await self.client.get_bets(user_id=user_id, contract_id=market_id, limit=20)
+            recent = await self.client.get_bets(user_id=user_id, contract_id=contract_id, limit=20)
         except ManifoldAPIError as exc:
             log.warning("could not verify bet %s: %s", bet.id, exc)
             return bet
@@ -397,15 +400,25 @@ class ExecutionEngine:
             return counts
         used = {r["bet_id"] for r in self.store.query("SELECT bet_id FROM orders WHERE bet_id IS NOT NULL")}
         now = time.time()
+        from ..manifold.sports import split_answer_market_id
+
         for order in rows:
             since = (order["submitted_ts"] or order["created_ts"]) - 10
+            contract_id, answer_id = split_answer_market_id(order["market_id"])
             try:
-                bets = await self.client.get_bets(user_id=user_id, contract_id=order["market_id"], after_time_ms=int(since * 1000), limit=100)
+                bets = await self.client.get_bets(user_id=user_id, contract_id=contract_id, after_time_ms=int(since * 1000), limit=100)
             except ManifoldAPIError as exc:
                 log.warning("reconcile: could not list bets for %s: %s", order["market_id"], exc)
                 counts["waiting"] += 1
                 continue
-            match = next((b for b in bets if b.id not in used and self._matches(order, b)), None)
+            match = next(
+                (
+                    b for b in bets
+                    if b.id not in used and self._matches(order, b)
+                    and (answer_id is None or b.answer_id == answer_id)
+                ),
+                None,
+            )
             signal = Signal(
                 market_id=order["market_id"], strategy=order["strategy"], kind=order["kind"], side=order["side"], market_prob=order["prob_before"] or 0.0,
                 est_prob=order["est_prob"] or 0.0, sigma=0.0, edge=0.0, ev_per_mana=0.0, ev_conservative=0.0, kelly_fraction=0.0,

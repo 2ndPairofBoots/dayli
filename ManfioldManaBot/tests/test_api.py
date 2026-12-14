@@ -132,6 +132,10 @@ async def test_overview_and_positions_reflect_the_paper_ledger(api, bot):
     opportunities = (await api.get("/api/opportunities")).json()["opportunities"]
     assert {o["market_id"]: o["status"] for o in opportunities} == {"m-launch": "executed", "m-ipo": "rejected"}
     assert (await api.get("/api/orders")).json()["orders"][0]["status"] == "filled"
+    tx = (await api.get("/api/transactions")).json()
+    assert tx["totals"]["n_fills"] >= 1 and tx["totals"]["n_open"] == 1
+    assert tx["fills"][0]["kind"] == "buy" and tx["fills"][0]["cash_delta"] < 0
+    assert tx["open_holds"][0]["market_id"] == "m-launch" and "net_pnl" in tx["open_holds"][0]
     markets = (await api.get("/api/markets")).json()
     assert {m["id"] for m in markets["markets"]} == {"m-launch", "m-ipo"} and markets["counts"]["eligible"] == 2
 

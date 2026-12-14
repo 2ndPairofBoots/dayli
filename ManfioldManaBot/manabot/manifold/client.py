@@ -235,11 +235,36 @@ class ManifoldClient:
                         metric = ContractMetric.model_validate(raw)
                     except ValidationError:
                         continue
-                    if metric.answer_id is None:
-                        out.append((metric, market))
+                    # Binary contract metrics (no answer) and multi-answer metrics both count.
+                    out.append((metric, market))
             if len(by_contract) < page:
                 break
         return out
+
+    async def sports_schedule(
+        self,
+        *,
+        sport: str = "all",
+        days_ahead: int = 1,
+        limit: int = 100,
+        include_related: bool = True,
+        league: str | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """Manifold /sports feed: live + upcoming games with market ids (undocumented public API)."""
+        params: dict[str, Any] = {
+            "sport": sport,
+            "daysAhead": max(1, min(60, int(days_ahead))),
+            "limit": max(1, min(400, int(limit))),
+        }
+        if include_related:
+            params["includeRelated"] = "true"
+        if league:
+            params["league"] = league
+        if cursor:
+            params["cursor"] = cursor
+        data = await self._get("/sports-schedule", params)
+        return data if isinstance(data, dict) else {}
 
     # ---- markets -----------------------------------------------------------
     async def search_markets(
@@ -322,14 +347,24 @@ class ManifoldClient:
         return data if isinstance(data, list) else []
 
     async def get_order_book(self, market_id: str) -> list[LimitOrder]:
-        """Open, unexpired resting limit orders on a market."""
-        data = await self._get("/v0/bets", {"contractId": market_id, "kinds": "open-limit", "limit": 1000})
+        """Open, unexpired resting limit orders on a market (or one multi-choice answer)."""
+        from .sports import split_answer_market_id
+
+        contract_id, answer_id = split_answer_market_id(market_id)
+        data = await self._get("/v0/bets", {"contractId": contract_id, "kinds": "open-limit", "limit": 1000})
         now = time.time()
-        return [
-            o
-            for o in self._parse_list(LimitOrder, data, "limit orders")
-            if not o.is_filled and not o.is_cancelled and o.answer_id is None and (o.expires_at is None or o.expires_at > now)
-        ]
+        out: list[LimitOrder] = []
+        for o in self._parse_list(LimitOrder, data, "limit orders"):
+            if o.is_filled or o.is_cancelled:
+                continue
+            if o.expires_at is not None and o.expires_at <= now:
+                continue
+            if answer_id is None:
+                if o.answer_id is None:
+                    out.append(o)
+            elif o.answer_id == answer_id:
+                out.append(o)
+        return out
 
     async def get_comments(self, market_id: str, limit: int = 30) -> list[dict[str, Any]]:
         data = await self._get("/v0/comments", {"contractId": market_id, "limit": limit, "order": "newest"})
@@ -344,12 +379,19 @@ class ManifoldClient:
         *,
         limit_prob: float | None = None,
         expires_millis_after: int | None = None,
+        answer_id: str | None = None,
     ) -> Bet:
+        from .sports import split_answer_market_id
+
         if outcome not in ("YES", "NO"):
             raise ValueError("outcome must be YES or NO")
         if not amount >= 1:
             raise ValueError("amount must be at least 1 mana")
-        body: dict[str, Any] = {"contractId": market_id, "outcome": outcome, "amount": round(float(amount), 2)}
+        contract_id, embedded_answer = split_answer_market_id(market_id)
+        answer = answer_id or embedded_answer
+        body: dict[str, Any] = {"contractId": contract_id, "outcome": outcome, "amount": round(float(amount), 2)}
+        if answer:
+            body["answerId"] = answer
         if limit_prob is not None:
             # The API only accepts whole-percent limit prices in [0.01, 0.99].
             cents = round(limit_prob * 100)
@@ -363,8 +405,21 @@ class ManifoldClient:
     async def cancel_bet(self, bet_id: str) -> None:
         await self._post(f"/v0/bet/cancel/{bet_id}", {})
 
-    async def sell_shares(self, market_id: str, outcome: str, shares: float | None = None) -> Bet:
+    async def sell_shares(
+        self,
+        market_id: str,
+        outcome: str,
+        shares: float | None = None,
+        *,
+        answer_id: str | None = None,
+    ) -> Bet:
+        from .sports import split_answer_market_id
+
+        contract_id, embedded_answer = split_answer_market_id(market_id)
+        answer = answer_id or embedded_answer
         body: dict[str, Any] = {"outcome": outcome}
         if shares is not None:
             body["shares"] = float(shares)
-        return Bet.model_validate(await self._post(f"/v0/market/{market_id}/sell", body))
+        if answer:
+            body["answerId"] = answer
+        return Bet.model_validate(await self._post(f"/v0/market/{contract_id}/sell", body))

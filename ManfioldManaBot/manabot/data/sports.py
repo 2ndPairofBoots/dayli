@@ -28,7 +28,12 @@ SPORT_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("baseball_mlb", ("mlb", "world series", "baseball")),
     ("icehockey_nhl", ("nhl", "stanley cup", "hockey")),
     ("soccer_epl", ("premier league", "epl", "manchester", "liverpool", "arsenal", "chelsea")),
+    ("soccer_spain_la_liga", ("la liga", "laliga", "real madrid", "barcelona", "atletico")),
+    ("soccer_italy_serie_a", ("serie a", "juventus", "inter", "napoli", "ac milan", "roma")),
+    ("soccer_germany_bundesliga", ("bundesliga", "bayern", "dortmund", "leverkusen")),
+    ("soccer_france_ligue_one", ("ligue 1", "ligue1", "psg", "marseille", "lyon", "monaco")),
     ("soccer_uefa_champs_league", ("champions league", "uefa")),
+    ("soccer_uefa_europa_league", ("europa league",)),
     ("soccer_usa_mls", ("mls", "major league soccer")),
     ("mma_mixed_martial_arts", ("ufc", "mma")),
 )

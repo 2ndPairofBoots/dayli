@@ -251,7 +251,7 @@ async def test_espn_live_markets_use_win_probability():
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
-        if url.endswith("/scoreboard"):
+        if "/scoreboard" in url:
             return httpx.Response(
                 200,
                 json={

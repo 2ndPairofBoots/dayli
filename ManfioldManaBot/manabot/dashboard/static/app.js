@@ -319,7 +319,7 @@ async function viewPositions() {
     { label: "Shares", num: true, render: (r) => mana(r.shares) },
     { label: "Cost", num: true, render: (r) => mana(r.cost_basis) },
     { label: "Value", num: true, render: (r) => mana(r.value) },
-    { label: "P&L", num: true, cls: (r) => tone(r.unrealized_pnl), render: (r) => signed(r.unrealized_pnl) },
+    { label: "Net P&L", num: true, cls: (r) => tone(r.unrealized_pnl), render: (r) => signed(r.unrealized_pnl) },
     { label: "Price", num: true, title: "Current price of the held side", render: (r) => pct(r.price, 0) },
     { label: "Estimate", num: true, title: "Our probability that the held side wins", render: (r) => (r.estimate ? pct(r.estimate.p_side, 0) + " \u00b1" + (r.estimate.sigma * 100).toFixed(0) : "-") },
     { label: "Edge left", num: true, cls: (r) => (r.estimate ? tone(r.estimate.edge_remaining) : ""), render: (r) => (r.estimate ? spct(r.estimate.edge_remaining, 0) : "-") },
@@ -333,9 +333,56 @@ async function viewPositions() {
     { label: "Outcome", render: (r) => (r.status === "resolved" ? "resolved " + (r.resolution || "") : "sold") },
     { label: "Entry price", num: true, render: (r) => (isNum(r.entry_prob) ? pct(r.side === "YES" ? r.entry_prob : 1 - r.entry_prob, 0) : "-") },
     { label: "Our estimate at entry", num: true, render: (r) => (isNum(r.entry_est_prob) ? pct(r.side === "YES" ? r.entry_est_prob : 1 - r.entry_est_prob, 0) : "-") },
-    { label: "P&L", num: true, cls: (r) => tone(r.realized_pnl), render: (r) => signed(r.realized_pnl, 1) },
+    { label: "Net profit", num: true, cls: (r) => tone(r.realized_pnl), render: (r) => signed(r.realized_pnl, 1) },
     { label: "Closed", num: true, render: (r) => ago(r.closed_ts) },
   ], closed.positions, { onRow: (r) => openMarket(r.market_id), emptyText: "Nothing has closed yet." })));
+  return root;
+}
+
+async function viewTransactions() {
+  const data = await api("/api/transactions");
+  const t = data.totals || {};
+  const root = h("div", {});
+  root.appendChild(h("div", { class: "grid cards" },
+    card("Fills", String(t.n_fills || 0), "every buy/sell that executed"),
+    card("Open holds", String(t.n_open || 0), "marked to market"),
+    card("Fully closed", String(t.n_closed || 0), "sold off or resolved"),
+    card("Open net P&L", signed(t.unrealized_pnl), "all current holds", tone(t.unrealized_pnl)),
+    card("Closed net profit", signed(t.realized_pnl, 1), "fully exited trades", tone(t.realized_pnl)),
+    card("Combined net", signed(t.net_pnl, 1), "open + closed", tone(t.net_pnl)),
+  ));
+  root.appendChild(panel("Every transaction", table([
+    { label: "When", render: (r) => ago(r.created_ts) },
+    { label: "Action", render: (r) => r.action || ((r.kind === "sell" ? "Sell " : "Buy ") + (r.side || "")) },
+    { label: "Market", cls: "q", render: (r) => marketLink(r) },
+    { label: "Status", render: (r) => tag(r.status) },
+    { label: "Mana", num: true, render: (r) => mana(r.filled_amount, 1) },
+    { label: "Shares", num: true, render: (r) => mana(r.filled_shares, 2) },
+    { label: "Avg price", num: true, render: (r) => pct(r.avg_price, 1) },
+    { label: "Cash", num: true, cls: (r) => tone(r.cash_delta), title: "Buys spend mana (−); sells return mana (+)", render: (r) => signed(r.cash_delta, 1) },
+    { label: "Strategy", render: (r) => r.strategy || "-" },
+  ], data.fills, { onRow: (r) => openMarket(r.market_id), emptyText: "No fills yet in " + data.mode + " mode." })));
+  root.appendChild(panel("Open holds — net P&L", table([
+    { label: "Market", cls: "q", render: (r) => marketLink(r) },
+    { label: "Side", render: (r) => r.side },
+    { label: "Cost", num: true, render: (r) => mana(r.cost_basis, 1) },
+    { label: "Value", num: true, render: (r) => mana(r.value, 1) },
+    { label: "Net P&L", num: true, cls: (r) => tone(r.net_pnl), render: (r) => signed(r.net_pnl) },
+    { label: "Bought", num: true, render: (r) => mana(r.bought, 1) },
+    { label: "Sold", num: true, render: (r) => mana(r.sold, 1) },
+    { label: "Fills", num: true, render: (r) => String(r.n_fills || 0) },
+    { label: "Category", render: (r) => r.category || "-" },
+  ], data.open_holds, { onRow: (r) => openMarket(r.market_id), emptyText: "No open holds." })));
+  root.appendChild(panel("Fully sold / resolved — net profit", table([
+    { label: "Market", cls: "q", render: (r) => marketLink(r) },
+    { label: "Side", render: (r) => r.side },
+    { label: "Outcome", render: (r) => (r.status === "resolved" ? "resolved " + (r.resolution || "") : "sold off") },
+    { label: "Bought", num: true, render: (r) => mana(r.bought, 1) },
+    { label: "Sold / payout", num: true, render: (r) => mana(isNum(r.payout) ? r.payout : r.sold, 1) },
+    { label: "Net profit", num: true, cls: (r) => tone(r.net_pnl), render: (r) => signed(r.net_pnl, 1) },
+    { label: "Fills", num: true, render: (r) => String(r.n_fills || 0) },
+    { label: "Closed", num: true, render: (r) => ago(r.closed_ts) },
+  ], data.closed_trades, { onRow: (r) => openMarket(r.market_id), emptyText: "No fully closed trades yet." })));
   return root;
 }
 
@@ -689,8 +736,8 @@ async function viewSystem() {
 }
 
 // ---------------------------------------------------------------- shell
-const VIEWS = { overview: viewOverview, positions: viewPositions, opportunities: viewOpportunities, performance: viewPerformance, research: viewResearch, risk: viewRisk, system: viewSystem };
-const AUTO_REFRESH = new Set(["overview", "positions", "opportunities", "risk"]);
+const VIEWS = { overview: viewOverview, positions: viewPositions, transactions: viewTransactions, opportunities: viewOpportunities, performance: viewPerformance, research: viewResearch, risk: viewRisk, system: viewSystem };
+const AUTO_REFRESH = new Set(["overview", "positions", "transactions", "opportunities", "risk"]);
 let renderSeq = 0;
 
 function openMarket(marketId) {

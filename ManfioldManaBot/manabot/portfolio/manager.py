@@ -125,11 +125,14 @@ class PortfolioManager:
         known = {r["id"]: r for r in self.store.query("SELECT id, category, cluster_id, prob FROM markets")}
         previous = {r["market_id"]: r for r in self.store.query("SELECT * FROM positions WHERE mode = 'live' AND status = 'open'")}
 
+        from ..manifold.sports import make_answer_market_id
+
         positions: list[PositionView] = []
         resolved_payout = 0.0
         seen: set[str] = set()
         for metric, market in pairs:
-            prev = previous.get(market.id)
+            position_key = make_answer_market_id(market.id, metric.answer_id) if metric.answer_id else market.id
+            prev = previous.get(position_key) or previous.get(market.id)
             if market.is_resolved:
                 if prev:  # a position we were tracking has paid out since the last sync
                     won = market.resolution == prev["side"]
@@ -142,15 +145,18 @@ class PortfolioManager:
             shares = float(metric.total_shares.get(side, 0.0))
             if shares <= 0:
                 continue
-            seen.add(market.id)
-            info = known.get(market.id, {})
-            binary = market.is_binary_cpmm
+            seen.add(position_key)
+            info = known.get(position_key) or known.get(market.id, {})
+            binary = market.is_binary_cpmm or bool(metric.answer_id)
             price = metric.payout / shares if shares > 0 else 0.0
+            question = market.question
+            if metric.answer_id and info.get("question"):
+                question = info["question"]
             positions.append(
                 PositionView(
-                    market_id=market.id, question=market.question, side=side if binary else str(side), shares=shares,
+                    market_id=position_key, question=question, side=side if binary else str(side), shares=shares,
                     cost_basis=metric.invested, value=metric.payout, price=price,
-                    source="bot" if market.id in bot_markets else "external",
+                    source="bot" if position_key in bot_markets or market.id in bot_markets else "external",
                     category=info.get("category") or categorize(market.question), cluster_id=info.get("cluster_id") or market.id,
                     loan=metric.total_loan, strategy=(prev or {}).get("strategy", ""), entry_prob=(prev or {}).get("entry_prob"),
                     entry_est_prob=(prev or {}).get("entry_est_prob"), opened_ts=(prev or {}).get("opened_ts"),

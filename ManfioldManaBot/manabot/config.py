@@ -129,9 +129,20 @@ class DataConfig(_Section):
         description="Sync in-play game probs (ESPN win probability and/or Odds API) to Manifold",
     )
     use_espn_live: bool = Field(True, description="Use ESPN public win probability / moneylines (free, no key)")
+    use_manifold_sports_schedule: bool = Field(
+        True,
+        description="Pull live/upcoming ManifoldSports markets from /sports-schedule (exact ids, no fuzzy search)",
+    )
+    sports_schedule_upcoming_hours: float = Field(
+        48.0,
+        ge=0.0,
+        le=72.0,
+        description="Include upcoming ManifoldSports tip-offs within this many hours (catch the live drop)",
+    )
+    sports_schedule_days_ahead: int = Field(3, ge=1, le=14, description="sports-schedule daysAhead window")
     live_games_trade: bool = Field(True, description="Place trades from live-game signals when sync is on")
     live_games_include_upcoming: bool = Field(
-        False,
+        True,
         description="Also match tip-offs that have not started yet (still uses the live sync loop)",
     )
     live_games_fetch_scores: bool = Field(
@@ -146,9 +157,9 @@ class DataConfig(_Section):
     )
     live_games_sports: list[str] = Field(
         default_factory=lambda: ["upcoming"],
-        description="Odds API sport keys to poll; 'upcoming' = live + next games across leagues (1 credit)",
+        description="Odds API sport keys to poll when ODDS_API_KEY is set; 'upcoming' = live + near tip-offs (1 credit)",
     )
-    live_games_max_matches: int = Field(40, ge=1, le=200, description="Max Manifold markets to bind/trade per live sync")
+    live_games_max_matches: int = Field(250, ge=1, le=500, description="Max Manifold answer markets to bind/trade per live sync")
     live_games_trade_move: float = Field(
         0.01,
         ge=0.0,
@@ -247,10 +258,10 @@ class ScheduleConfig(_Section):
     resolution_seconds: int = Field(3600, ge=300)
     snapshot_seconds: int = Field(900, ge=60)
     live_games_seconds: int = Field(
-        120,
+        30,
         ge=5,
         le=7200,
-        description="How often to discover *new* live games (trading uses the 1s winprob loop)",
+        description="How often to re-scan ManifoldSports schedule + ESPN/Odds APIs against the live track",
     )
     live_games_winprob_seconds: float = Field(
         1.0,

@@ -100,26 +100,43 @@ class DataSignalEngine:
             return True
         return bool(cfg.use_sportsbook and self.sports.available)
 
-    async def fetch_live_book_markets(self) -> list[ExternalMarket]:
-        """Pull in-play lines: ESPN winprob/ML (free) and optional Odds API."""
+    async def fetch_live_book_markets(
+        self,
+        *,
+        schedule_games: list[dict[str, Any]] | None = None,
+    ) -> list[ExternalMarket]:
+        """Pull in-play lines: ESPN winprob/ML (free) and optional Odds API.
+
+        When ``schedule_games`` is provided, ESPN scoreboards are chosen from the
+        ManifoldSports leagues actually on the board (plus US majors / UFC).
+        """
         if not self.live_games_active:
             return []
         cfg = self.config.data
         out: list[ExternalMarket] = []
         if cfg.use_espn_live:
             try:
+                from ..manifold.sports import espn_leagues_for_games
+
+                leagues = espn_leagues_for_games(schedule_games or []) if schedule_games is not None else None
+                upcoming_days = max(1, int(round(float(cfg.sports_schedule_upcoming_hours) / 24.0)) + 1)
                 out.extend(
                     await self.espn.live_markets(
                         include_upcoming=cfg.live_games_include_upcoming,
+                        leagues=leagues,
+                        max_summaries=96,
+                        upcoming_days=upcoming_days,
                     )
                 )
             except Exception as exc:
                 log.warning("espn live markets failed: %s", exc)
         if cfg.use_sportsbook and self.sports.available:
             try:
+                # Prefer an upcoming sweep plus any league keys configured for Manifold sports.
+                keys = list(cfg.live_games_sports) or ["upcoming"]
                 out.extend(
                     await self.sports.live_markets(
-                        sport_keys=list(cfg.live_games_sports) or None,
+                        sport_keys=keys,
                         include_upcoming=cfg.live_games_include_upcoming,
                         fetch_scores=cfg.live_games_fetch_scores,
                     )
@@ -350,6 +367,7 @@ class DataSignalEngine:
             "asset_prices": self.config.data.use_asset_prices,
             "sportsbook": self.sports.available and self.config.data.use_sportsbook,
             "espn_live": bool(self.config.data.use_espn_live),
+            "manifold_sports_schedule": bool(self.config.data.use_manifold_sports_schedule),
             "live_games": self.live_games_active,
             "live_games_trade": bool(self.config.data.live_games_trade),
             "live_track_events": len(self.get_live_track()),

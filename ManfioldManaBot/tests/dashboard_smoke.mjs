@@ -70,6 +70,7 @@ const marketId = fixtures.__market_id;
 const checks = [
   ["overview", "viewOverview()", ["Net worth", "Risk limits in use", "Paper trading"]],
   ["positions", "viewPositions()", ["Open positions", "Artemis", "Closed and resolved", "GPT-6"]],
+  ["transactions", "viewTransactions()", ["Every transaction", "Open holds", "Fully sold", "Net profit", "Artemis"]],
   ["opportunities", "viewOpportunities()", ["Waiting for your approval", "Approve", "Decline", "Scanner"]],
   ["performance", "viewPerformance()", ["Forecast accuracy against the market price", "Closed positions", "Execution quality"]],
   ["research list", "(state.market = null, viewResearch())", ["Recent research", "Artemis"]],

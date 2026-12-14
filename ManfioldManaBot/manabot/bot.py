@@ -599,6 +599,13 @@ class Bot:
             return await self._run_live_games(sync_only=sync_only)
 
     async def _run_live_games(self, *, sync_only: bool = False) -> dict[str, Any]:
+        from .manifold.sports import (
+            answer_row_from_game,
+            espn_leagues_for_games,
+            match_external_to_game,
+            schedule_games,
+        )
+
         started = time.time()
         cycle_id = f"live-{time.strftime('%Y%m%d-%H%M%S', time.gmtime(started))}-{uuid.uuid4().hex[:6]}"
         summary: dict[str, Any] = {
@@ -608,6 +615,7 @@ class Bot:
             "events": 0,
             "matched": 0,
             "new_bindings": 0,
+            "schedule_games": 0,
             "skipped": "off",
         }
         if not self.data_signals.live_games_active:
@@ -621,13 +629,44 @@ class Bot:
 
         mode = self._enforce_mode()
         summary["mode"] = mode
+        cfg = self.config.data
+
+        # 1) Manifold /sports-schedule — exact ManifoldSports market ids (live drop).
+        mf_games: list[dict[str, Any]] = []
+        if cfg.use_manifold_sports_schedule:
+            try:
+                payload = await self.client.sports_schedule(
+                    sport="all",
+                    days_ahead=cfg.sports_schedule_days_ahead,
+                    limit=400,
+                    include_related=True,
+                )
+                mf_games = schedule_games(
+                    payload,
+                    include_upcoming=True,
+                    upcoming_hours=cfg.sports_schedule_upcoming_hours,
+                    now=started,
+                )
+                summary["live_count"] = int(payload.get("liveCount") or 0)
+                summary["espn_leagues"] = [f"{s}/{l}" for s, l, _ in espn_leagues_for_games(mf_games)]
+            except Exception as exc:
+                log.warning("sports-schedule failed: %s", exc)
+                self.store.event("warning", "bot", f"sports-schedule failed: {exc}")
+
+        summary["schedule_games"] = len(mf_games)
+        # Tip-offs on the Manifold sports board → also pull ESPN pre-game moneylines.
+        prev_upcoming = cfg.live_games_include_upcoming
+        if mf_games and not prev_upcoming:
+            self.config.data.live_games_include_upcoming = True
         try:
-            live_books = await self.data_signals.fetch_live_book_markets()
+            live_books = await self.data_signals.fetch_live_book_markets(schedule_games=mf_games)
         except Exception as exc:
             summary["error"] = f"live odds fetch failed: {exc}"
             self.store.event("error", "bot", summary["error"])
             summary["seconds"] = round(time.time() - started, 1)
             return summary
+        finally:
+            self.config.data.live_games_include_upcoming = prev_upcoming
 
         events: dict[str, Any] = {}
         for book in live_books:
@@ -636,96 +675,179 @@ class Bot:
         summary["events"] = len(events)
 
         existing = {str(t.get("event_id")): t for t in self.data_signals.get_live_track() if t.get("event_id")}
-        # Search new games AND already-tracked games that still have no Manifold bindings.
-        new_event_ids = [eid for eid in events if eid not in existing]
-        unbound_ids = [
-            eid for eid in events
-            if eid in existing and not (existing[eid].get("bindings") or [])
-        ]
-        search_ids = list(dict.fromkeys([*new_event_ids, *unbound_ids]))
         summary["already_tracked"] = len(existing)
-        summary["new_events"] = len(new_event_ids)
-        summary["rebind_events"] = len(unbound_ids)
-
-        candidate_rows: dict[str, dict[str, Any]] = {}
-        search_books = [events[eid] for eid in search_ids if eid in events]
-        # If we have no tracks yet, search all live events once.
-        if not existing:
-            search_books = list(events.values())
-            search_ids = list(events.keys())
-            new_event_ids = search_ids
-
-        for book in search_books:
-            home = str((book.details or {}).get("home") or "")
-            away = str((book.details or {}).get("away") or "")
-            terms: list[str] = []
-            for q in (
-                f"{home} {away}",
-                f"{away} vs {home}",
-                f"{home} vs {away}",
-                f"Will {home} win",
-                f"Will {away} win",
-                home,
-                away,
-            ):
-                q = q.strip()
-                if q and q not in terms:
-                    terms.append(q)
-            for term in terms[:5]:
-                try:
-                    found = await self.client.search_markets(term, sort="liquidity", filter="open", limit=25)
-                except (ManifoldAPIError, httpx.HTTPError) as exc:
-                    log.warning("live games search %r failed: %s", term, exc)
-                    continue
-                for market in found:
-                    self.discovery.upsert_market(market, time.time(), detailed=False)
-                    row = self.discovery.get_market(market.id)
-                    if row and not row.get("is_resolved"):
-                        candidate_rows[row["id"]] = row
-
-        if search_books:
-            for row in self.store.query(
-                "SELECT * FROM markets WHERE is_resolved = 0 AND category = 'sports' ORDER BY discovery_score DESC LIMIT 200"
-            ):
-                candidate_rows.setdefault(row["id"], row)
-
-        ranked_books = sorted(
-            live_books,
-            key=lambda m: (
-                0 if m.source == "espn" and (m.details or {}).get("prob_source") == "espn_win_probability" else
-                1 if m.source == "espn" else 2,
-                -(m.yes_prob or 0),
-            ),
-        )
         pairs: list[tuple[dict[str, Any], DataSignal]] = []
-        for row in candidate_rows.values():
-            question = row.get("question") or ""
-            # ESPN/Odds H2H is moneyline — never bind to spread/prop Manifold markets.
-            if not is_moneyline_compatible(question):
-                continue
-            picked = self.data_signals.sports.match_manifold(question, ranked_books)
-            if not picked:
-                continue
-            # Skip if this market is already bound.
-            already = any(
-                str(b.get("market_id")) == str(row["id"])
-                for t in existing.values()
-                for b in (t.get("bindings") or [])
-            )
-            if already:
-                continue
-            q_tokens = content_tokens(question)
-            shared = len(q_tokens & content_tokens(picked.question))
-            score = min(0.95, 0.55 + 0.08 * shared)
-            opponent = str((picked.details or {}).get("opponent") or "")
-            if opponent and (content_tokens(opponent) & q_tokens):
-                score = min(0.95, score + 0.15)
-            signal = self.data_signals.live_signal_for_match(row, picked, match_score=score)
-            pairs.append((row, signal))
-            if len(pairs) >= self.config.data.live_games_max_matches:
-                break
 
-        # Merge new ESPN bindings into the persistent track (keep old ones).
+        # 2) Bind ManifoldSports answers (home/away) to ESPN/Odds events by team names.
+        unmatched_schedule = 0
+        for game in mf_games:
+            matched = match_external_to_game(game, live_books)
+            if not matched:
+                unmatched_schedule += 1
+                continue
+            eid = str(matched["event_id"])
+            for side, picked in (("home", matched["home"]), ("away", matched["away"])):
+                row = answer_row_from_game(game, side, now=started)
+                if not row:
+                    continue
+                # Refresh pools from the parent contract when cheap; schedule probs are enough to start.
+                self.discovery.upsert_sports_answer_row(row)
+                already = any(
+                    str(b.get("market_id")) == str(row["id"])
+                    for t in existing.values()
+                    for b in (t.get("bindings") or [])
+                )
+                score = 0.92
+                tradeable = bool((picked.details or {}).get("tradeable", True)) and (
+                    (picked.details or {}).get("prob_source") != "espn_fixture"
+                )
+                # Always refresh the API signal for bound games (ESPN/Odds — never LLM).
+                signal = None
+                if tradeable:
+                    prev = self.data_signals.latest(str(row["id"])) if already else None
+                    prev_p = float(prev["yes_prob"]) if prev else None
+                    signal = self.data_signals.live_signal_for_match(row, picked, match_score=score)
+                    signal.details = {
+                        **(signal.details or {}),
+                        "manifold_contract_id": row.get("parent_contract_id"),
+                        "answer_id": row.get("answer_id"),
+                        "sports_schedule": True,
+                        "sports_status": row.get("sports_status"),
+                    }
+                    # New binds always trade; re-scans trade when the external API price moved.
+                    move = float(cfg.live_games_trade_move)
+                    should_trade = (not already) or prev_p is None or abs(float(signal.yes_prob) - prev_p) >= move
+                    if should_trade and len(pairs) < cfg.live_games_max_matches:
+                        pairs.append((row, signal))
+                        summary["signals_refreshed"] = int(summary.get("signals_refreshed") or 0) + 1
+                track = existing.setdefault(
+                    eid,
+                    {
+                        "event_id": eid,
+                        "sport_path": (picked.details or {}).get("sport_path"),
+                        "league_slug": (picked.details or {}).get("league_slug"),
+                        "home": (picked.details or {}).get("home"),
+                        "away": (picked.details or {}).get("away"),
+                        "in_play": bool((picked.details or {}).get("in_play")),
+                        "manifold_contract_id": row.get("parent_contract_id"),
+                        "manifold_sport": game.get("sport"),
+                        "manifold_league": game.get("league"),
+                        "bindings": [],
+                    },
+                )
+                track["in_play"] = bool((picked.details or {}).get("in_play"))
+                track["home"] = (picked.details or {}).get("home") or track.get("home")
+                track["away"] = (picked.details or {}).get("away") or track.get("away")
+                track["sport_path"] = (picked.details or {}).get("sport_path") or track.get("sport_path")
+                track["league_slug"] = (picked.details or {}).get("league_slug") or track.get("league_slug")
+                track["manifold_sport"] = game.get("sport") or track.get("manifold_sport")
+                track["manifold_league"] = game.get("league") or track.get("manifold_league")
+                bindings = track.setdefault("bindings", [])
+                if not any(str(b.get("market_id")) == str(row["id"]) for b in bindings):
+                    bindings.append(
+                        {
+                            "market_id": row["id"],
+                            # External team name — winprob refresh matches this to track home/away.
+                            "team": (picked.details or {}).get("team") or row.get("sports_team"),
+                            "match_score": score,
+                            "answer_id": row.get("answer_id"),
+                            "manifold_contract_id": row.get("parent_contract_id"),
+                            "source": picked.source,
+                        }
+                    )
+                    summary["new_bindings"] += 1
+
+        summary["unmatched_schedule"] = unmatched_schedule
+        summary["new_events"] = len({str((s.details or {}).get("event_id")) for _, s in pairs})
+        summary["rebind_events"] = 0
+
+        # 3) Fallback: fuzzy BINARY search for community sports markets (legacy path).
+        # Skip when the ManifoldSports schedule already covered the board — fuzzy
+        # search historically glued unrelated BINARY markets onto ESPN events.
+        if len(pairs) < cfg.live_games_max_matches and not mf_games:
+            new_event_ids = [eid for eid in events if eid not in existing]
+            unbound_ids = [eid for eid in events if eid in existing and not (existing[eid].get("bindings") or [])]
+            search_ids = list(dict.fromkeys([*new_event_ids, *unbound_ids]))
+            summary["rebind_events"] = len(unbound_ids)
+            search_books = [events[eid] for eid in search_ids if eid in events]
+            if not existing and not mf_games:
+                search_books = list(events.values())
+
+            candidate_rows: dict[str, dict[str, Any]] = {}
+            for book in search_books:
+                home = str((book.details or {}).get("home") or "")
+                away = str((book.details or {}).get("away") or "")
+                terms: list[str] = []
+                for q in (f"{home} {away}", f"{away} vs {home}", f"{home} vs {away}", f"Will {home} win", f"Will {away} win", home, away):
+                    q = q.strip()
+                    if q and q not in terms:
+                        terms.append(q)
+                for term in terms[:5]:
+                    try:
+                        found = await self.client.search_markets(term, sort="liquidity", filter="open", limit=25)
+                    except (ManifoldAPIError, httpx.HTTPError) as exc:
+                        log.warning("live games search %r failed: %s", term, exc)
+                        continue
+                    for market in found:
+                        self.discovery.upsert_market(market, time.time(), detailed=False)
+                        row = self.discovery.get_market(market.id)
+                        if row and not row.get("is_resolved"):
+                            candidate_rows[row["id"]] = row
+
+            ranked_books = sorted(
+                live_books,
+                key=lambda m: (
+                    0 if m.source == "espn" and (m.details or {}).get("prob_source") == "espn_win_probability" else
+                    1 if m.source == "espn" else 2,
+                    -(m.yes_prob or 0),
+                ),
+            )
+            for row in candidate_rows.values():
+                question = row.get("question") or ""
+                if not is_moneyline_compatible(question):
+                    continue
+                picked = self.data_signals.sports.match_manifold(question, ranked_books)
+                if not picked:
+                    continue
+                already = any(
+                    str(b.get("market_id")) == str(row["id"])
+                    for t in existing.values()
+                    for b in (t.get("bindings") or [])
+                )
+                if already:
+                    continue
+                q_tokens = content_tokens(question)
+                shared = len(q_tokens & content_tokens(picked.question))
+                score = min(0.95, 0.55 + 0.08 * shared)
+                opponent = str((picked.details or {}).get("opponent") or "")
+                if opponent and (content_tokens(opponent) & q_tokens):
+                    score = min(0.95, score + 0.15)
+                signal = self.data_signals.live_signal_for_match(row, picked, match_score=score)
+                pairs.append((row, signal))
+                details = signal.details or {}
+                eid = str(details.get("event_id") or "")
+                if eid and signal.source == "espn":
+                    track = existing.setdefault(
+                        eid,
+                        {
+                            "event_id": eid,
+                            "sport_path": details.get("sport_path"),
+                            "league_slug": details.get("league_slug"),
+                            "home": details.get("home"),
+                            "away": details.get("away"),
+                            "in_play": bool(details.get("in_play")),
+                            "bindings": [],
+                        },
+                    )
+                    track["in_play"] = track.get("in_play") or bool(details.get("in_play"))
+                    bindings = track.setdefault("bindings", [])
+                    if not any(str(b.get("market_id")) == str(row["id"]) for b in bindings):
+                        bindings.append({"market_id": row["id"], "team": details.get("team"), "match_score": signal.match_score})
+                        summary["new_bindings"] += 1
+                if len(pairs) >= cfg.live_games_max_matches:
+                    break
+
+        # Refresh in_play flags for already-tracked ESPN events.
         live_ids = set(events.keys())
         for eid, track in list(existing.items()):
             if eid in live_ids:
@@ -735,14 +857,14 @@ class Bot:
                 track["away"] = track.get("away") or (book.details or {}).get("away")
                 track["sport_path"] = track.get("sport_path") or (book.details or {}).get("sport_path")
                 track["league_slug"] = track.get("league_slug") or (book.details or {}).get("league_slug")
-            elif track.get("in_play"):
-                # Still tracked until winprob loop marks post; leave as-is.
-                pass
 
+        # Ensure schedule-bound pairs are on the track even when already counted above.
         for row, signal in pairs:
             details = signal.details or {}
             eid = str(details.get("event_id") or "")
-            if not eid or signal.source != "espn":
+            if not eid:
+                continue
+            if signal.source != "espn" and not details.get("sports_schedule"):
                 continue
             track = existing.setdefault(
                 eid,
@@ -759,7 +881,15 @@ class Bot:
             track["in_play"] = track.get("in_play") or bool(details.get("in_play"))
             bindings = track.setdefault("bindings", [])
             if not any(str(b.get("market_id")) == str(row["id"]) for b in bindings):
-                bindings.append({"market_id": row["id"], "team": details.get("team"), "match_score": signal.match_score})
+                bindings.append(
+                    {
+                        "market_id": row["id"],
+                        "team": details.get("team") or row.get("sports_team"),
+                        "match_score": signal.match_score,
+                        "answer_id": details.get("answer_id") or row.get("answer_id"),
+                        "manifold_contract_id": details.get("manifold_contract_id") or row.get("parent_contract_id"),
+                    }
+                )
                 summary["new_bindings"] += 1
 
         self.data_signals.set_live_track(list(existing.values()))
@@ -768,12 +898,12 @@ class Bot:
         summary["seconds"] = round(time.time() - started, 1)
         self.store.kv_set("bot.last_live_games", summary)
         log.info(
-            "live discover %s: events=%s new=%s rebind=%s bindings+=%s tracked=%s (%.1fs)",
-            cycle_id, summary["events"], summary["new_events"], summary.get("rebind_events", 0),
-            summary["new_bindings"], summary["espn_tracked"], summary["seconds"],
+            "live discover %s: schedule=%s unmatched=%s espn_events=%s matched=%s refreshed=%s bindings+=%s tracked=%s (%.1fs)",
+            cycle_id, summary["schedule_games"], summary.get("unmatched_schedule", 0), summary["events"],
+            summary["matched"], summary.get("signals_refreshed", 0), summary["new_bindings"],
+            summary["espn_tracked"], summary["seconds"],
         )
 
-        # First-time bindings: one trade pass so we do not wait for the next winprob move.
         if pairs and self.config.data.live_games_trade and not sync_only:
             trade = await self._trade_tracked_live([m["id"] for m, _ in pairs])
             summary["initial_trade"] = trade

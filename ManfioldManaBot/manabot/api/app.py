@@ -346,6 +346,99 @@ def create_app(bot: Bot, *, run_loop: bool = True, token: str | None = None) -> 
         )
         return {"orders": rows}
 
+    @app.get("/api/transactions", dependencies=reader)
+    async def transactions(limit: int = Query(500, ge=1, le=5000)) -> dict[str, Any]:
+        """Ledger: every fill, open holds with mark-to-market net P&L, and fully closed trades with realized net P&L."""
+        mode = bot.mode()
+        state = await portfolio()
+        fills = bot.store.query(
+            """
+            SELECT o.id, o.market_id, o.side, o.kind, o.status, o.filled_amount, o.filled_shares, o.avg_price, o.fees,
+                   o.strategy, o.bet_id, o.created_ts, o.updated_ts, o.error,
+                   COALESCE(m.question, o.market_id) AS question, m.url, m.category
+            FROM orders o LEFT JOIN markets m ON m.id = o.market_id
+            WHERE o.mode = ? AND o.status IN ('filled', 'partial') AND o.filled_amount > 0
+            ORDER BY o.created_ts DESC LIMIT ?
+            """,
+            (mode, limit),
+        )
+        for row in fills:
+            kind = row.get("kind")
+            filled = float(row.get("filled_amount") or 0)
+            # Buys spend mana; sells return mana. Net cash effect of this fill.
+            row["cash_delta"] = -filled if kind == "buy" else filled
+            row["action"] = f"{'Buy' if kind == 'buy' else 'Sell'} {row.get('side') or ''}".strip()
+
+        open_holds = []
+        for p in sorted(state.positions, key=lambda x: -abs(x.unrealized_pnl)):
+            market = bot.discovery.get_market(p.market_id) or {}
+            open_holds.append(
+                {
+                    **_position_dict(p),
+                    "url": market.get("url", ""),
+                    "status": "open",
+                    "net_pnl": p.unrealized_pnl,
+                    "net_pnl_kind": "unrealized",
+                }
+            )
+
+        closed = bot.store.query(
+            """
+            SELECT p.market_id, p.side, p.shares, p.cost_basis, p.realized_pnl, p.status, p.strategy, p.entry_prob,
+                   p.entry_est_prob, p.payout, p.opened_ts, p.closed_ts, p.source,
+                   m.question, m.url, m.category, m.resolution
+            FROM positions p LEFT JOIN markets m ON m.id = p.market_id
+            WHERE p.mode = ? AND p.status != 'open'
+            ORDER BY p.closed_ts DESC LIMIT ?
+            """,
+            (mode, limit),
+        )
+        for row in closed:
+            row["net_pnl"] = float(row.get("realized_pnl") or 0)
+            row["net_pnl_kind"] = "realized"
+
+        # Per-market fill totals (helpful when a hold is fully sold across several sells).
+        fill_stats = bot.store.query(
+            """
+            SELECT market_id,
+                   COALESCE(SUM(CASE WHEN kind = 'buy' THEN filled_amount ELSE 0 END), 0) AS bought,
+                   COALESCE(SUM(CASE WHEN kind = 'sell' THEN filled_amount ELSE 0 END), 0) AS sold,
+                   COUNT(*) AS n_fills
+            FROM orders
+            WHERE mode = ? AND status IN ('filled', 'partial') AND filled_amount > 0
+            GROUP BY market_id
+            """,
+            (mode,),
+        )
+        by_market = {r["market_id"]: r for r in fill_stats}
+        for row in closed:
+            stats = by_market.get(row["market_id"]) or {}
+            row["bought"] = float(stats.get("bought") or 0)
+            row["sold"] = float(stats.get("sold") or 0)
+            row["n_fills"] = int(stats.get("n_fills") or 0)
+        for row in open_holds:
+            stats = by_market.get(row["market_id"]) or {}
+            row["bought"] = float(stats.get("bought") or 0)
+            row["sold"] = float(stats.get("sold") or 0)
+            row["n_fills"] = int(stats.get("n_fills") or 0)
+
+        realized_total = sum(float(r.get("net_pnl") or 0) for r in closed)
+        unrealized_total = sum(float(r.get("net_pnl") or 0) for r in open_holds)
+        return {
+            "mode": mode,
+            "fills": fills,
+            "open_holds": open_holds,
+            "closed_trades": closed,
+            "totals": {
+                "n_fills": len(fills),
+                "n_open": len(open_holds),
+                "n_closed": len(closed),
+                "realized_pnl": realized_total,
+                "unrealized_pnl": unrealized_total,
+                "net_pnl": realized_total + unrealized_total,
+            },
+        }
+
     @app.get("/api/markets", dependencies=reader)
     async def markets(limit: int = Query(100, ge=1, le=500), eligible: bool = True) -> dict[str, Any]:
         rows = bot.store.query(
