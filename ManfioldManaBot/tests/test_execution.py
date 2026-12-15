@@ -235,11 +235,21 @@ async def test_live_portfolio_tags_manual_positions_as_external_and_will_not_sel
     await bot.close()
 
 
-async def test_unexplained_balance_change_pauses_live_entries(tmp_path, monkeypatch, manifold):
+async def test_unexplained_balance_gain_does_not_pause(tmp_path, monkeypatch, manifold):
     bot = await _bot(tmp_path, monkeypatch, manifold, armed=True)
     _confirm_live(bot)
     await bot.portfolio.load("live")
-    manifold.user["balance"] -= 900  # e.g. a manual trade or a withdrawal the bot did not make
+    manifold.user["balance"] += 900  # deposit / timing noise — never pause on gains
+    state = await bot.portfolio.load("live")
+    assert not bot.risk.pause().get("active")
+    await bot.close()
+
+
+async def test_large_unexplained_loss_pauses_live_entries(tmp_path, monkeypatch, manifold):
+    bot = await _bot(tmp_path, monkeypatch, manifold, armed=True)
+    _confirm_live(bot)
+    await bot.portfolio.load("live")
+    manifold.user["balance"] -= 1100  # >10% unexplained loss, under drawdown kill
     state = await bot.portfolio.load("live")
     assert bot.risk.pause()["active"]
     result = await bot.execution.execute(_signal(), state, cycle_id="c1")
@@ -256,11 +266,11 @@ async def test_a_display_refresh_changes_no_trading_state(tmp_path, monkeypatch,
     await bot.portfolio.load("live")  # the trading loop's own sync
     before = {key: bot.store.kv_get(key) for key in ("live.last_sync", "live.peak_net_worth", "live.day_start")}
 
-    manifold.user["balance"] -= 900
+    manifold.user["balance"] -= 1500
     manifold.add_position("m-ipo", "YES", shares=400, invested=180)
     seen = await bot.portfolio.load("live", observe=True)
 
-    assert seen.balance == pytest.approx(9_100) and seen.position("m-ipo") is not None  # the view itself is current
+    assert seen.balance == pytest.approx(8_500) and seen.position("m-ipo") is not None  # the view itself is current
     assert seen.peak_net_worth == pytest.approx(10_000) and seen.drawdown > 0
     assert not bot.risk.pause().get("active")
     assert {key: bot.store.kv_get(key) for key in before} == before
@@ -271,7 +281,7 @@ async def test_a_display_refresh_changes_no_trading_state(tmp_path, monkeypatch,
     assert bot.store.kv_get("live.peak_net_worth") == before["live.peak_net_worth"]
     manifold.user["balance"] -= 5_000
 
-    # The trading loop's next sync still judges the same change, and still catches it.
+    # The trading loop's next sync still judges the same large loss, and still catches it.
     await bot.portfolio.load("live")
     assert bot.risk.pause()["active"]
     assert bot.store.scalar("SELECT COUNT(*) FROM positions WHERE mode = 'live'") == 1

@@ -203,7 +203,7 @@ class PortfolioManager:
                 )
 
     def _detect_unexpected_activity(self, state: PortfolioState, resolved_payout: float, now: float) -> None:
-        """Pause live trading if the balance moved in a way our own orders do not explain."""
+        """Pause new entries only on a large unexplained *loss* (gains / noise never pause)."""
         last = self.store.kv_get("live.last_sync")
         self.store.kv_set("live.last_sync", {"ts": now, "balance": state.balance})
         if not last:
@@ -218,11 +218,14 @@ class PortfolioManager:
         expected = last["balance"] + float((flows or {}).get("net") or 0.0) + resolved_payout
         delta = state.balance - expected
         threshold = self.config.risk.unexpected_balance_change_frac * max(1.0, state.net_worth)
-        if abs(delta) > threshold:
-            reason = f"balance changed by {delta:+.0f} mana beyond what bot orders and resolutions explain"
-            self.store.kv_set("trading.pause", {"active": True, "reason": reason, "ts": now, "delta": delta})
-            self.store.event("error", "portfolio", "unexpected account activity; new entries paused", delta=round(delta, 2), threshold=round(threshold, 2))
-            self.store.audit("system", "trading.paused", reason=reason)
+        # Gains and small mismatches are common (fills timing, external deposits, mark noise).
+        # Only halt when a large unexplained loss shows up.
+        if delta >= 0 or -delta <= threshold:
+            return
+        reason = f"unexplained loss of {-delta:.0f} mana beyond what bot orders and resolutions explain"
+        self.store.kv_set("trading.pause", {"active": True, "reason": reason, "ts": now, "delta": delta})
+        self.store.event("error", "portfolio", "large unexplained loss; new entries paused", delta=round(delta, 2), threshold=round(threshold, 2))
+        self.store.audit("system", "trading.paused", reason=reason)
 
     # ---- marks -------------------------------------------------------------
     def _track_marks(self, state: PortfolioState, *, write: bool = True) -> None:

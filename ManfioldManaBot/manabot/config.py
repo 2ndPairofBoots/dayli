@@ -49,7 +49,10 @@ class RiskConfig(_Section):
     max_data_age_seconds: int = Field(300, ge=5, le=3600, description="Reject orders priced on older data")
     max_consecutive_api_failures: int = Field(5, ge=1, le=100)
     unexpected_balance_change_frac: float = Field(
-        0.02, gt=0, le=0.5, description="Unexplained balance change that pauses live trading"
+        0.10,
+        gt=0,
+        le=0.5,
+        description="Unexplained *loss* (fraction of NW) that pauses new entries; gains never pause",
     )
     market_cooldown_hours: float = Field(12.0, ge=0, description="Minimum gap between entries in one market")
     market_cooldown_hours_live_sports: float = Field(
