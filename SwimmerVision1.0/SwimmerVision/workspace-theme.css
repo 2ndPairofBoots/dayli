@@ -1,0 +1,104 @@
+/* Match the video workspace, including the browser's native control surfaces. */
+:root {
+  color-scheme: dark;
+  --ui-bg: var(--bg, #090d14);
+  --ui-surface: var(--panel, #111822);
+  --ui-control: #19222f;
+  --ui-hover: #253246;
+  --ui-rule: #344253;
+  --ui-input-edge: #64778e;
+  --ui-text: #f0f5fc;
+  --ui-muted: #aabacc;
+  --ui-accent: var(--mint, #49ead1);
+  --ui-active: #123834;
+  --ui-primary: #05201d;
+  --ui-focus: #ffbf73;
+}
+
+body:is(.view-performance, .view-atlas) {
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  accent-color: var(--ui-accent);
+  --rule: var(--ui-rule);
+  --muted-data: var(--ui-muted);
+}
+
+:is(.view-performance, .view-atlas) main {
+  & :is(a, summary) {
+    color: var(--ui-accent);
+  }
+  & :is(a, summary):hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  & :is(input, select, option) {
+    background-color: var(--ui-control);
+    color: var(--ui-text);
+    border-color: var(--ui-input-edge);
+    accent-color: var(--ui-accent);
+  }
+  & input:is([type="checkbox"], [type="range"]) {
+    background: transparent;
+    padding: 0;
+  }
+  & :is(input, select):enabled:is(:hover, :focus) {
+    border-color: var(--ui-accent);
+  }
+  & input:is(:user-invalid, [aria-invalid="true"]) {
+    border-color: #ffa68c;
+  }
+  & input:autofill {
+    -webkit-text-fill-color: var(--ui-text);
+    box-shadow: inset 0 0 0 100px var(--ui-active);
+  }
+  & input::file-selector-button {
+    color: var(--ui-text);
+    background: var(--ui-hover);
+    border: 1px solid var(--ui-input-edge);
+    border-radius: 6px;
+    padding: 5px 10px;
+    margin-right: 10px;
+    cursor: pointer;
+  }
+  & :is(td, th) {
+    border-color: var(--ui-rule);
+  }
+  & th {
+    color: var(--ui-text);
+    background: var(--ui-control);
+    font-weight: 600;
+  }
+  & tr:is(:hover, :focus-within) {
+    background: var(--ui-active);
+  }
+}
+
+.view-atlas main {
+  & :is(p, small, footer) {
+    color: var(--ui-muted);
+  }
+  & section {
+    background: var(--ui-surface);
+    border-color: var(--ui-rule);
+  }
+  & button {
+    background: var(--ui-control);
+    border-color: var(--ui-input-edge);
+  }
+  & button:enabled:hover {
+    background: var(--ui-hover);
+    border-color: var(--ui-accent);
+  }
+  & :is(#play, #addTime):enabled {
+    background: var(--ui-accent);
+    color: var(--ui-primary);
+    border-color: transparent;
+  }
+  & :is(#play, #addTime):enabled:hover {
+    background: #80f9e4;
+  }
+  & :is(#play, #addTime):disabled {
+    background: var(--ui-surface);
+    color: var(--ui-muted);
+  }
+}

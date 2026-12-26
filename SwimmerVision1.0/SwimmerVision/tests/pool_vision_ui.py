@@ -1,0 +1,45 @@
+"""Real camera registration and handoff from automatic to manual on the local clip."""
+import os
+from playwright.sync_api import sync_playwright, expect
+
+origin = os.getenv("SWIMMER_TEST_URL","http://127.0.0.1:5178")
+with sync_playwright() as pw:
+    browser=pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+    page=browser.new_page(viewport={"width":1420,"height":940})
+    errors=[]
+    page.on("pageerror",lambda error:errors.append(str(error)))
+    page.goto(origin+"/?frame=1150")
+    expect(page.locator("#title")).to_contain_text("Huggins")
+    page.click("#paceToggle")
+    page.check("#showScale")
+    expect(page.locator("#paceNote")).to_contain_text("Detected wall")
+    expect(page.locator("#paceNote")).to_contain_text("45–50 m")
+    page.select_option("#poolSide","")
+    expect(page.locator(".scaleMark")).to_have_count(0)
+    page.select_option("#poolSide","left")
+    expect(page.locator("#paceNote")).to_contain_text("ropes")
+    page.goto(origin+"/?frame=1260")
+    expect(page.locator("#title")).to_contain_text("Huggins")
+    page.click("#paceToggle")
+    page.click("#mapLane")
+    expect(page.locator("#mapFixed")).to_be_hidden()
+    expect(page.locator("#overlay polygon")).to_have_count(1)
+    page.route("**/api/pool-camera", lambda route: route.abort())
+    page.click("#findPool")
+    expect(page.locator("#mapHint")).to_contain_text("saved scale")
+    page.unroute("**/api/pool-camera")
+    page.click("#findPool")
+    expect(page.locator("#mapHint")).to_contain_text("8 ropes")
+    expect(page.locator("#mapA")).to_have_value("45")
+    expect(page.locator("#mapB")).to_have_value("50")
+    expect(page.locator("#overlay polygon")).to_have_count(1)
+    page.click("#followCamera")
+    expect(page.locator("#paceStatus")).to_contain_text("Tracked frames",timeout=90000)
+    page.click("#next")
+    expect(page.locator("#paceNote")).to_contain_text("features")
+    print(page.inner_text("#paceStatus"),page.inner_text("#paceNote"))
+    page.screenshot(path=".analysis/pool-vision-ui.png")
+    page.set_viewport_size({"width":350,"height":800})
+    assert page.evaluate("document.documentElement.scrollWidth")<=350
+    assert not errors,errors
+    browser.close()

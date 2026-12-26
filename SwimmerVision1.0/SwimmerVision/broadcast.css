@@ -1,0 +1,160 @@
+#focusView {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#focusState,
+#raceClock {
+  background: #07111dcc;
+  padding: 6px 9px;
+  border-radius: 6px;
+}
+#focusState {
+  color: var(--mint);
+}
+#shots {
+  margin-top: 12px;
+  display: flex;
+  gap: 10px;
+  padding: 9px 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+#shots button,
+#shots select {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+#shots b {
+  font-size: 12px;
+  color: var(--sub);
+}
+#shots .group {
+  align-items: center;
+  gap: 6px;
+}
+#shotChoice {
+  max-width: 230px;
+}
+#meetGrid {
+  display: grid;
+  grid-template-columns: 1.85fr 1fr;
+  gap: 16px;
+  margin-top: 24px;
+  align-items: start;
+}
+#meetPlayer {
+  position: relative;
+  width: 100%;
+  height: auto;
+  background: black;
+  aspect-ratio: 16/9;
+}
+#broadcast .desk {
+  display: grid;
+  gap: 16px;
+  padding: 22px;
+}
+#broadcast a {
+  font-weight: 530;
+  color: var(--mint);
+  font-size: 13px;
+  text-decoration: none;
+}
+#broadcast h2 {
+  font-size: 21px;
+}
+#broadcast #nationalsTests h2 {
+  font-size: 1.05rem;
+  margin: 6px 0 0;
+}
+#broadcast h3 {
+  margin: 6px 0 0;
+}
+#broadcast summary,
+#officialTable tr[data-wall] {
+  cursor: pointer;
+}
+#officialTable tr[data-wall]:hover {
+  background: #1b2c39;
+}
+#jumpList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+#jumpList button {
+  font-size: 12px;
+  white-space: normal;
+  text-align: left;
+  justify-content: start;
+}
+#savedClips {
+  display: grid;
+  gap: 7px;
+}
+#savedClips button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#broadcast .mint {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+@media (max-width: 1100px) {
+  #meetGrid {
+    grid-template-columns: 1fr;
+  }
+  #shots button,
+  #shots select {
+    padding: 6px;
+    font-size: 11px;
+  }
+  header .shell {
+    flex-wrap: wrap;
+    height: auto;
+    padding-top: 12px;
+  }
+  nav {
+    order: 3;
+    width: 100%;
+    height: 39px;
+  }
+}
+@media (max-width: 600px) {
+  nav {
+    overflow: auto;
+    gap: 0;
+  }
+  nav button {
+    padding: 5px;
+    font-size: 10px;
+  }
+  #shots {
+    gap: 6px;
+  }
+  #shots .group {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  #shots .group:nth-child(2) {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    width: 100%;
+  }
+  #shotChoice {
+    max-width: 173px;
+  }
+  #focusCap .lucide {
+    display: none;
+  }
+  #focusName {
+    font-size: 12px;
+  }
+  #broadcast .desk {
+    padding: 14px;
+  }
+}

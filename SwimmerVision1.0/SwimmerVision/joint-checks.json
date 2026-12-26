@@ -1,0 +1,613 @@
+{
+  "2493": {
+    "passed": false,
+    "readings": [
+      {
+        "joint": "L shoulder",
+        "target": [
+          650.625,
+          498.125
+        ],
+        "prediction": [
+          650.686,
+          500.771
+        ],
+        "score": 0.9999256134033203
+      },
+      {
+        "joint": "R shoulder",
+        "target": [
+          650.625,
+          508.625
+        ],
+        "prediction": [
+          647.937,
+          504.855
+        ],
+        "score": 0.9999545812606812
+      },
+      {
+        "joint": "L wrist",
+        "target": [
+          670.625,
+          501.375
+        ],
+        "prediction": [
+          671.196,
+          503.494
+        ],
+        "score": 0.9189682006835938
+      },
+      {
+        "joint": "R wrist",
+        "target": [
+          670.625,
+          507.375
+        ],
+        "prediction": [
+          653.928,
+          506.138
+        ],
+        "score": 0.90142822265625
+      },
+      {
+        "joint": "L knee",
+        "target": [
+          620.625,
+          498.625
+        ],
+        "prediction": [
+          619.076,
+          505.057
+        ],
+        "score": 0.8519293069839478
+      },
+      {
+        "joint": "R knee",
+        "target": [
+          620.625,
+          509.375
+        ],
+        "prediction": [
+          613.782,
+          514.177
+        ],
+        "score": 0.9940975904464722
+      }
+    ]
+  },
+  "2496": {
+    "passed": true,
+    "readings": [
+      {
+        "joint": "L shoulder",
+        "target": [
+          655.375,
+          498.625
+        ],
+        "prediction": [
+          656.548,
+          500.227
+        ],
+        "score": 0.9990008473396301,
+        "consensus": {
+          "point": [
+            655.271,
+            501.705
+          ],
+          "votes": 8,
+          "frames": 5
+        }
+      },
+      {
+        "joint": "R shoulder",
+        "target": [
+          655.875,
+          508.625
+        ],
+        "prediction": [
+          654.829,
+          505.469
+        ],
+        "score": 0.9982129335403442,
+        "consensus": {
+          "point": [
+            654.486,
+            506.242
+          ],
+          "votes": 8,
+          "frames": 5
+        }
+      },
+      {
+        "joint": "L wrist",
+        "target": [
+          673.875,
+          500.625
+        ],
+        "prediction": [
+          676.042,
+          502.118
+        ],
+        "score": 0.7367591261863708,
+        "consensus": {
+          "point": [
+            673.413,
+            503.042
+          ],
+          "votes": 4,
+          "frames": 4
+        }
+      },
+      {
+        "joint": "R wrist",
+        "target": [
+          674.375,
+          507.625
+        ],
+        "prediction": [
+          668.705,
+          507.919
+        ],
+        "score": 0.8786574006080627,
+        "consensus": {
+          "point": [
+            672.152,
+            506.699
+          ],
+          "votes": 8,
+          "frames": 4
+        }
+      },
+      {
+        "joint": "L knee",
+        "target": [
+          625.875,
+          499.125
+        ],
+        "prediction": [
+          621.94,
+          497.735
+        ],
+        "score": 0.8355870246887207,
+        "consensus": {
+          "point": [
+            621.418,
+            501.313
+          ],
+          "votes": 6,
+          "frames": 4
+        }
+      },
+      {
+        "joint": "R knee",
+        "target": [
+          625.875,
+          508.375
+        ],
+        "prediction": [
+          620.346,
+          507.265
+        ],
+        "score": 0.9631291031837463,
+        "consensus": {
+          "point": [
+            621.125,
+            508.726
+          ],
+          "votes": 7,
+          "frames": 4
+        }
+      }
+    ]
+  },
+  "2497": {
+    "passed": true,
+    "readings": [
+      {
+        "joint": "L shoulder",
+        "target": [
+          656.625,
+          498.625
+        ],
+        "prediction": [
+          659.008,
+          501.616
+        ],
+        "score": 0.9961779117584229,
+        "consensus": {
+          "point": [
+            656.1,
+            501.42
+          ],
+          "votes": 8,
+          "frames": 5
+        }
+      },
+      {
+        "joint": "R shoulder",
+        "target": [
+          656.875,
+          508.625
+        ],
+        "prediction": [
+          655.951,
+          506.28
+        ],
+        "score": 0.9934757351875305,
+        "consensus": {
+          "point": [
+            656.188,
+            506.166
+          ],
+          "votes": 8,
+          "frames": 5
+        }
+      },
+      {
+        "joint": "L wrist",
+        "target": [
+          675.625,
+          500.625
+        ],
+        "prediction": [
+          678.446,
+          502.205
+        ],
+        "score": 0.7998192310333252,
+        "consensus": {
+          "point": [
+            675.331,
+            502.894
+          ],
+          "votes": 4,
+          "frames": 3
+        }
+      },
+      {
+        "joint": "R wrist",
+        "target": [
+          675.875,
+          507.625
+        ],
+        "prediction": [
+          675.469,
+          508.528
+        ],
+        "score": 0.9419654011726379,
+        "consensus": {
+          "point": [
+            674.441,
+            506.382
+          ],
+          "votes": 8,
+          "frames": 4
+        }
+      },
+      {
+        "joint": "L knee",
+        "target": [
+          627.125,
+          499.625
+        ],
+        "prediction": [
+          621.726,
+          499.697
+        ],
+        "score": 0.6014956831932068,
+        "consensus": {
+          "point": [
+            622.506,
+            501.493
+          ],
+          "votes": 3,
+          "frames": 5
+        }
+      },
+      {
+        "joint": "R knee",
+        "target": [
+          627.125,
+          507.875
+        ],
+        "prediction": [
+          621.908,
+          506.374
+        ],
+        "score": 0.939454197883606,
+        "consensus": {
+          "point": [
+            621.376,
+            507.542
+          ],
+          "votes": 7,
+          "frames": 5
+        }
+      }
+    ]
+  },
+  "2500": {
+    "passed": true,
+    "readings": [
+      {
+        "joint": "L shoulder",
+        "target": [
+          662.125,
+          498.125
+        ],
+        "prediction": [
+          661.348,
+          504.505
+        ],
+        "score": 0.9881758689880371,
+        "consensus": {
+          "point": [
+            659.639,
+            501.221
+          ],
+          "votes": 4,
+          "frames": 5
+        }
+      },
+      {
+        "joint": "R shoulder",
+        "target": [
+          662.125,
+          508.625
+        ],
+        "prediction": [
+          661.276,
+          499.686
+        ],
+        "score": 0.988416314125061,
+        "consensus": {
+          "point": [
+            659.944,
+            506.047
+          ],
+          "votes": 4,
+          "frames": 5
+        }
+      },
+      {
+        "joint": "L wrist",
+        "target": [
+          682.125,
+          498.625
+        ],
+        "prediction": [
+          673.606,
+          505.918
+        ],
+        "score": 0.657360851764679,
+        "consensus": {
+          "point": [
+            675.032,
+            502.597
+          ],
+          "votes": 2,
+          "frames": 4
+        }
+      },
+      {
+        "joint": "R wrist",
+        "target": [
+          682.625,
+          509.125
+        ],
+        "prediction": [
+          673.303,
+          502.379
+        ],
+        "score": 0.8661020398139954,
+        "consensus": {
+          "point": [
+            681.759,
+            506.163
+          ],
+          "votes": 2,
+          "frames": 3
+        }
+      },
+      {
+        "joint": "L knee",
+        "target": [
+          632.125,
+          499.875
+        ],
+        "prediction": [
+          624.762,
+          507.105
+        ],
+        "score": 0.7599696516990662,
+        "consensus": {
+          "point": [
+            623.95,
+            502.135
+          ],
+          "votes": 2,
+          "frames": 5
+        }
+      },
+      {
+        "joint": "R knee",
+        "target": [
+          632.125,
+          507.625
+        ],
+        "prediction": [
+          623.743,
+          502.23
+        ],
+        "score": 0.9081812500953674,
+        "consensus": {
+          "point": [
+            623.782,
+            507.872
+          ],
+          "votes": 3,
+          "frames": 4
+        }
+      }
+    ]
+  },
+  "2501": {
+    "passed": true,
+    "readings": [
+      {
+        "joint": "L shoulder",
+        "target": [
+          663.625,
+          498.125
+        ],
+        "prediction": [
+          661.572,
+          505.498
+        ],
+        "score": 0.9859222173690796,
+        "consensus": {
+          "point": [
+            661.182,
+            501.221
+          ],
+          "votes": 5,
+          "frames": 5
+        }
+      },
+      {
+        "joint": "R shoulder",
+        "target": [
+          663.625,
+          508.625
+        ],
+        "prediction": [
+          661.147,
+          499.188
+        ],
+        "score": 0.98135906457901,
+        "consensus": {
+          "point": [
+            661.463,
+            506.194
+          ],
+          "votes": 5,
+          "frames": 5
+        }
+      },
+      {
+        "joint": "L wrist",
+        "target": [
+          683.375,
+          498.125
+        ],
+        "prediction": [
+          678.09,
+          506.529
+        ],
+        "score": 0.6799646019935608,
+        "consensus": {
+          "point": [
+            676.611,
+            502.014
+          ],
+          "votes": 3,
+          "frames": 4
+        }
+      },
+      {
+        "joint": "R wrist",
+        "target": [
+          683.375,
+          509.125
+        ],
+        "prediction": [
+          677.518,
+          500.964
+        ],
+        "score": 0.731063187122345,
+        "consensus": {
+          "point": [
+            682.877,
+            506.372
+          ],
+          "votes": 3,
+          "frames": 2
+        }
+      },
+      {
+        "joint": "L knee",
+        "target": [
+          633.875,
+          499.875
+        ],
+        "prediction": [
+          623.3,
+          509.792
+        ],
+        "score": 0.8689002394676208,
+        "consensus": {
+          "point": [
+            625.14,
+            501.787
+          ],
+          "votes": 3,
+          "frames": 4
+        }
+      },
+      {
+        "joint": "R knee",
+        "target": [
+          633.875,
+          507.375
+        ],
+        "prediction": [
+          623.934,
+          502.851
+        ],
+        "score": 0.906260073184967,
+        "consensus": {
+          "point": [
+            626.215,
+            507.317
+          ],
+          "votes": 5,
+          "frames": 3
+        }
+      }
+    ]
+  },
+  "4044": {
+    "passed": true,
+    "readings": [
+      {
+        "joint": "L shoulder",
+        "target": [
+          597,
+          320
+        ],
+        "prediction": [
+          605.956,
+          273.308
+        ],
+        "score": 0.999305009841919
+      }
+    ]
+  },
+  "4620": {
+    "passed": true,
+    "readings": [
+      {
+        "joint": "L shoulder",
+        "target": [
+          408,
+          363
+        ],
+        "prediction": [
+          392.397,
+          347.086
+        ],
+        "score": 0.9776929020881653
+      }
+    ]
+  }
+}

@@ -1,0 +1,83 @@
+#nationalsTests{margin-block:14px;padding:12px 0;border-bottom:1px solid #304150}
+#nationalsTests summary{cursor:pointer;font-weight:600}
+#nationalsTests p{color:#bdcbda;line-height:1.5}
+#nationalsTests div{display:flex;flex-wrap:wrap;gap:8px}
+#nationalsTests button{white-space:normal;text-align:left;height:auto;min-height:38px}
+#source :is(.waterLine,.autoLine){position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+#source{container-type:inline-size}
+#source #autoPace{padding-inline:10px;white-space:nowrap}
+#source #autoPace[aria-pressed=true]{color:#85ffea;background:#092f31ee;border-color:#61dcca}
+#paceNow{background:#041524ed;border-radius:5px;padding:5px 8px;color:#8bffe9;font:500 13px/1.3 var(--clock);white-space:nowrap}
+#paceNow:is([data-source=gap],[data-source=split],[data-source=finish]){color:#ffe0a6}
+#paceProgress{position:absolute;inset:auto 4px 3px;height:4px;pointer-events:none;z-index:2;background:linear-gradient(to right,#6fffe0 var(--progress),#324655de var(--progress))}
+#paceProgress::after,#paceProgress i{position:absolute;bottom:0;width:3px;height:11px;background:white;transform:translateX(-50%)}
+#paceProgress::after{content:'';left:var(--progress);background:#6fffe0}
+#paceProgress i+i{background:#ffbe65}
+@container (max-width:500px){
+  #source .foot:has(#paceNow:not([hidden])) #frame{display:none}
+  #source .foot{bottom:12px;gap:3px}
+  #source #paceNow,#source #trackStatus{font-size:11px;padding:4px 5px}
+}
+@container (max-width:375px){
+  #source .cap b{display:none}
+  #source .cap{justify-content:flex-end}
+  #source .foot:has(#paceNow:not([hidden])) #trackStatus{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
+}
+#pacePanel #poolSide{flex:0 1 143px;min-width:128px}
+#pacePanel #paceStyle{flex:0 1 150px;min-width:145px}
+#pacePanel.unsupportedPool :is(.paceChoices,details,#paceStatus),
+#pacePanel.missingTimes :is(.paceChoices label:has(select),#paceStyle,details){display:none}
+#mapTools{border-top:1px solid #304150;padding-top:10px;margin-top:10px}
+#pacePanel:has(#mapTools:not([hidden])) :is(.paceHelp,#paceStrip,#paceLive,.paceChoices> :not(#mapLane,#poolSide)),
+#mapTools:not(.manual) :is(label,.mapGuide svg,.mapGuide p),
+#mapTools.manual #resetMapPoints {display:none}
+#mapTools #findPool,#mapTools #followCamera {color:#091924;background:#70e4d1}
+#mapTools>div{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#mapTools label{display:flex;align-items:center;gap:5px}
+#mapTools input[type=number]{width:74px}
+#mapTools input[type=checkbox]{width:auto}
+#mapTools p{margin:9px 0 4px;color:#bdcbda}
+#mapTools .mapGuide{margin-top:12px;gap:14px}
+#mapTools .mapGuide div{flex:1 1 160px}
+#mapTools .mapGuide p{margin:4px 0 0}
+#mapHint{color:#71eed9}
+#source.mappingLane :is(.cap,.foot,#other){visibility:hidden}
+#source.mappingLane #overlay{cursor:crosshair}
+#mapLane[aria-expanded=true],#paceToggle[aria-expanded=true]{background:#54e4d5;color:#07212b}
+#pacePanel{background:#0e1823;border-block:1px solid #273549;padding:10px 14px;margin-bottom:10px;font-size:13px}
+.paceChoices,.paceHelp,#paceForm{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
+.paceChoices strong{color:#9eafc1;font:500 12px var(--clock)}
+.paceChoices label{display:flex;align-items:center;white-space:pre;flex:1 1 164px;min-width:0;font-weight:600}
+.paceChoices label:has(#showScale){flex:0 0 auto;gap:5px}
+#showScale{width:auto}
+.paceChoices select{flex:1;width:0;min-width:0;text-overflow:ellipsis}
+.paceHelp{margin-top:8px;color:#b4c3d1}
+.paceHelp details{max-width:100%}
+.paceHelp details[open]{width:100%}
+.paceHelp summary{cursor:pointer;color:#64ecdc}
+#paceForm{padding:10px 0}
+#paceForm input{flex:1 1 180px;min-width:0}
+#paceTimes{flex-grow:2}
+#paceStatus{color:#ffd896}
+#paceLive:not([hidden]){display:flex;gap:6px 24px;flex-wrap:wrap;margin-top:10px}
+#paceLive>div:not([hidden]){display:grid;grid-template-columns:3em 1fr;column-gap:6px;align-items:baseline;max-width:100%}
+#paceLive>div:first-child b{color:#64ecdc}
+#paceLive span{font:500 12px/1.5 var(--clock);color:#edf6ff}
+#paceLive small{grid-column:2;font-size:12px;color:#b4c3d1}
+#paceLive :is([data-source=cap],[data-source=rope]) small{color:#71eed9}
+#paceStrip{display:flex;align-items:center;gap:18px;padding:10px 6px 2px 0;color:#dfedf5;font:500 12px/1.4 var(--clock)}
+#paceStrip[hidden]{display:none}
+#paceStrip .paceRail{flex:1;margin:0;min-width:86px}
+#pacePanel:has(#paceStyle option[value=gold]:checked) .paceRail :is(#tickA,#tickB){border-color:#ffda3a}
+.paceRail{position:relative;height:3px;background:#879bb3;margin-top:9px}
+.paceRail i{position:absolute;bottom:-6px;width:3px;height:16px;border-left:3px solid white;transform:translateX(-50%)}
+.paceRail #tickB{border-left-style:dashed;height:20px;bottom:-8px}
+.paceRail #currentTick{background:#54f9dd;border:2px solid #091a2c;border-radius:50%;height:12px;width:12px;bottom:-4px;z-index:1}
+@media(max-width:640px){
+ #pacePanel{padding:8px}
+ .paceChoices strong{width:100%}
+ #paceStrip{display:block;padding:10px 5px 9px 0}
+ #paceStrip .paceRail{margin:12px 0 0 5px}
+ .paceChoices select{font-size:12px}
+ #paceForm input{max-width:100%}
+}

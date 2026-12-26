@@ -1,0 +1,94 @@
+.visuallyHidden {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Shared type, navigation and interaction states. */
+body[class*="view-"] {
+  --display:system-ui,-apple-system,"Segoe UI",sans-serif;
+  font-family:var(--display);
+  font-size:1rem;
+  font-variant-numeric:tabular-nums;
+  line-height:1.45;
+  -webkit-font-smoothing:antialiased;
+}
+body[class*="view-"] :is(h1,h2,h3,.clubmark) {
+  font-family:var(--display);letter-spacing:-.023em;line-height:1.18;
+  font-weight:660;text-wrap:balance;overflow-wrap:anywhere;
+}
+body[class*="view-"] :is(h1,.pageIntro h1,.atlasHead h1,#title) {
+  font-size:clamp(1.54rem,2.35vw,2.2rem);text-transform:none;
+}
+body[class*="view-"] h2 {font-size:clamp(1.2rem,1.7vw,1.52rem)}
+body[class*="view-"] h3 {font-size:1.05rem}
+body[class*="view-"] .laneBar {font:550 14px/1.3 var(--display);min-height:64px;gap:16px;color:var(--ui-text);border-color:var(--ui-rule)}
+body[class*="view-"] .laneBar .clubmark {font-size:22px;white-space:nowrap}
+.laneBar .clubmark svg {width:34px;height:26px}
+.laneBar a:hover {text-decoration:none}
+.laneBar .clubmark:hover {color:var(--ui-accent)}
+body[class*="view-"] .laneBar [role=navigation] {gap:4px;padding-block:6px}
+body[class*="view-"] .laneBar [role=navigation] a {
+  border:0;min-height:40px;display:inline-flex;align-items:center;padding:8px 14px;
+  color:var(--ui-muted);opacity:1;border-radius:8px;
+}
+body[class*="view-"] .laneBar [role=navigation] a:hover {
+  background:var(--ui-hover);color:var(--ui-text)
+}
+body[class*="view-"] .laneBar [role=navigation] a[aria-current] {
+  background:var(--ui-active);color:var(--ui-accent);font-weight:650;
+}
+body[class*="view-"] :is(input,select,textarea,button) {
+  font-family:var(--display);font-size:.9rem;max-width:100%;box-sizing:border-box;
+}
+body[class*="view-"] :is(button:not(:where(#markers button)),select,input:not([type=checkbox],[type=range],[type=radio])) {
+  border-radius:9px;min-height:36px;
+}
+body[class*="view-"] :is(button,summary) {font-weight:580;line-height:1.32}
+body[class*="view-"] summary {cursor:pointer;overflow-wrap:anywhere}
+body[class*="view-"] :is(section,details,main,article,fieldset) {min-width:0}
+body[class*="view-"] :is(.panel,.card,.view,#pacePanel,dialog) {border-radius:14px}
+body[class*="view-"] a:not(.laneBar a) {text-underline-offset:.2em}
+body[class*="view-"] :is(table,small) {font-variant-numeric:tabular-nums}
+body[class*="view-"] table {font-size:.89rem}
+body[class*="view-"] :is(td,th) {line-height:1.45}
+body[class*="view-"] :is(a,button,summary,select,input,textarea,[tabindex]):focus-visible {
+  outline:3px solid var(--ui-focus);outline-offset:2px;scroll-margin-block:5rem;
+}
+body[class*="view-"] :is(.laneBar a,#overlay,[role=slider]):focus-visible {outline-offset:-3px}
+body[class*="view-"] :is(button,input,select):disabled {opacity:1;color:var(--ui-muted);background:var(--ui-surface);border-style:dashed;cursor:not-allowed}
+body[class*="view-"] input::placeholder {color:var(--ui-muted);opacity:1}
+body.view-index :is(#raceFinder,#nationalAvailability) {padding-block:10px}
+body.view-index #nationalAvailability {display:flex;gap:12px;align-items:center;flex-wrap:wrap;color:var(--ui-muted)}
+.view-index #nationalStatus {flex:1 1 18rem}
+.view-index #raceReadout button {font-size:.83rem}
+.view-index :is(#notice,#mapHint,#laneStatus,#paceNote,#paceStatus) {font-size:.88rem;line-height:1.45}
+.view-index #raceReadout,.view-index #pacePanel {background:var(--ui-surface);border-color:var(--ui-rule)}
+.view-index .cap :is(b,button,.preset), .view-index .foot span {background:#091624e8}
+.view-index .cap select {font-size:.8rem}
+.view-index #videoReview .reviewFocus section {background:var(--ui-surface);padding:1rem;border-radius:12px}
+.view-index #metrics button small {font-size:.79rem;line-height:1.4;color:var(--ui-muted);white-space:normal}
+.view-performance :is(#workspace>section.controls,#stats,#plan .controls) {border:1px solid var(--ui-rule);border-radius:12px;background:var(--ui-surface)}
+.view-performance #plan .controls {padding:14px}
+.view-performance #stats {padding-inline:12px}
+.view-performance .sectionLinks a {font-size:.92rem;padding:6px 0}
+.view-performance .columns small {display:inline;color:var(--ui-muted)}
+.view-performance :is(.fieldCards>div,#finals article) {border-radius:10px;background:var(--ui-surface);border:1px solid var(--ui-rule)}
+.view-atlas .rankingTable,.view-strokes #pair,.view-technique #experiments {border-radius:12px}
+@media(max-width:960px) {
+  body[class*="view-"] .laneBar {flex-direction:column;align-items:flex-start;gap:6px;padding-top:14px}
+  body[class*="view-"] .laneBar [role=navigation] {flex-wrap:wrap}
+  body[class*="view-"] .laneBar [role=navigation] a {padding-inline:9px}
+  body[class*="view-"] :is(input,select,textarea) {font-size:1rem}
+}
+@media(max-width:600px) {
+  body[class*="view-"] .laneBar [role=navigation] {font-size:13px;gap:2px;justify-content:flex-start}
+  body[class*="view-"] .laneBar [role=navigation] a {padding:6px;min-height:44px}
+  .view-index .heading .racePicker {flex-wrap:wrap;gap:8px}
+  body[class*="view-"] :is(.controls,.actions,.reviewControls) button {min-height:44px}
+  .view-index #metrics button small {font-size:.77rem}
+  .view-index .cap :is(button,select) {min-height:30px;font-size:.75rem}
+  .view-index .cap {flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce) {
+  html,body *,body *::before,body *::after {scroll-behavior:auto!important;animation:none!important;transition:none!important}
+}
+@media(forced-colors:active) {
+  [aria-current],[aria-pressed=true],button {border:1px solid ButtonText!important}
+  [aria-current],[aria-pressed=true] {text-decoration:underline}
+}

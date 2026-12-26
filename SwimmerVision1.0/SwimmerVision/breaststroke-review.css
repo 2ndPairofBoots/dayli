@@ -1,0 +1,52 @@
+#breaststrokeReview {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.25fr);
+  align-items: stretch;
+  background: var(--panel);
+  border-block: 1px solid var(--edge);
+  color: #c7d6eb;
+  padding-block: 8px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#breaststrokeReview:has(#pulloutJump[hidden]) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#breaststrokeReview > div {
+  padding: 4px 12px;
+  border-inline-start: 1px solid var(--edge);
+}
+#breaststrokeReview > div:first-child { border: 0; }
+#breaststrokeReview strong, #breaststrokeReview small { display: block; }
+#breaststrokeReview strong { font-size: 1.25rem; color: #f7faff; margin-block: 2px; }
+#breaststrokeReview small { font-size: .94rem; color: #b5c7dd; }
+#breaststrokeReview #pulloutState { color: var(--mint); }
+#pulloutJump {
+  display: block;
+  text-align: left;
+  line-height: inherit;
+  white-space: normal;
+  padding: 4px 10px;
+  margin-inline-end: 8px;
+}
+#pulloutJump:focus-visible { outline: 2px solid var(--mint); }
+#pulloutJump #pulloutEstimate { color: #ffdb97; font-size: 1.1rem; }
+@media (min-width: 1400px) {
+  #breaststrokeReview:not([hidden]) + #raceReadout { grid-area: 1 / 2 / span 2; }
+}
+@media (max-width: 880px) {
+  #breaststrokeReview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #pulloutJump { grid-column: 1 / -1; margin: 8px 8px 0; min-height: 44px; }
+  #breaststrokeReview #pulloutJump > * { display: inline-block; margin-inline-end: 8px; }
+}
+@media (max-width: 660px) {
+  #breaststrokeReview, #breaststrokeReview:has(#pulloutJump[hidden]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 8px;
+    line-height: 1.2;
+  }
+  #breaststrokeReview > div { padding: 0 8px; }
+  #breaststrokeReview > div:nth-child(3) { border: 0; }
+  #pulloutJump { margin-block-start: 0; }
+}

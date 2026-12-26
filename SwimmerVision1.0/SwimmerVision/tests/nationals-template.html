@@ -1,0 +1,70 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>2026 Nationals · SwimmerVision</title>
+<style>
+html{color-scheme:dark;background-color:#0b1420}
+*{box-sizing:border-box}body{margin:auto;max-width:1220px;background:#0b1420;color:#ebf5ff;font:16px/1.5 system-ui;padding:clamp(15px,3vw,40px)}
+h1{font-size:clamp(29px,4vw,46px);letter-spacing:-.04em;margin:14px 0 0}p{color:#bbcedf;margin:6px 0 18px;max-width:85ch}a,summary,b{color:#70e4d1}summary{cursor:pointer}nav,form,footer{display:flex;align-items:center;flex-wrap:wrap;gap:12px}nav{justify-content:space-between;font-size:14px}form{margin:24px 0 12px}label{font-size:13px;color:#bccfdf;flex:1;min-width:min(205px,100%)}select,input,button{display:block;width:100%;padding:10px;border:1px solid #385169;background:#132435;color:white;border-radius:5px;font:15px system-ui;margin-top:5px}
+button{width:auto;cursor:pointer}button:disabled{opacity:.4;cursor:default}#scroll{overflow:auto;margin:12px 0}table{width:100%;font-variant-numeric:tabular-nums;border-collapse:collapse;white-space:nowrap;text-align:left;font-size:14px}th,td{padding:11px;border-bottom:1px solid #26394b}th{color:#bad0e1;background:#142638}tr:hover{background:#122334}td:nth-child(4),td:nth-child(6){text-align:right}td:nth-child(6){color:#ffd290}footer{justify-content:flex-end}details{margin-bottom:15px}details p{margin-top:10px}output{font-size:14px}small{color:#aac3d8}a:focus,button:focus,input:focus,select:focus{outline:2px solid #70e4d1}
+nav{gap:16px}nav a{padding-block:8px}
+:focus-visible{outline:3px solid #ffbf73;outline-offset:2px}
+a{text-underline-offset:.22em}button,input,select{border-radius:10px;min-height:42px}
+td,th{font-variant-numeric:tabular-nums}summary{min-height:40px}
+#scroll:focus-visible{outline-offset:-3px}
+@media(max-width:640px){nav{align-items:start;flex-direction:column;gap:4px}form{display:grid;grid-template-columns:1fr 1fr}label{min-width:0}input,select{min-width:0;max-width:100%;font-size:1rem}}
+</style>
+<nav aria-label="Race review"><a href="/#films">← Film library</a><a href="/performance.html">Performance</a><a href="https://www.swimmeetresults.tech/USA-Swimming-Toyota-National-Championships-2026/evtindex.htm">Meet results ↗</a></nav>
+<main>
+<h1>2026 Toyota Nationals</h1>
+<p>Irvine · July 28–August 1 · 34 events · 50 m pool</p>
+<p><b>2,997 of 3,005 swims</b> had a slower length against the elite reference group. Use the gap to choose where to look first. It cannot establish a technique problem or predict time savings.</p>
+<details><summary>Three results to check · One missing split and two unusual gaps</summary>
+<p>Stella Chapman’s 200 m medley bonus final lacks a 100 m time. Only the finish is used. Two gaps exceed our 10-second review threshold. Jack Alexy split 43.97 s from 50–100 m in the 200 m freestyle prelims. Sean Atkinson split 46.55 s from 800–850 m in the 1500 m freestyle. Both times match the published sheets. Check the race context before drawing conclusions.</p></details>
+<details><summary>How to read the results</summary>
+<p>Each length uses the median of up to five distinct swimmers with the fastest eligible race times and measured endpoints in the December 22, 2026 archive. At least three are required. The reference group can vary by length. The gap must exceed 0.067 s (two frames at 30 fps, rounded) even after leaving out each swimmer in turn. This is a screening rule for timing data. Only six entries have local video reviews.</p>
+<p>For the five new video presets the swimmer is excluded by archive ID. Other entries use a conservative surname and same-meet finish filter because the result sheets lack archive IDs. Names can differ across sources. No stable gap means no slower length passed both checks. An incomplete split sequence is shown with its finish only.</p>
+<p>Times come from the live meet sheets, labeled unofficial by the publisher. The round and place follow the sheets. The report excludes scratches, non-starts and disqualifications. Do not add gaps across sections.</p></details>
+<form id="filters" onsubmit="return false">
+<label>Swimmer<input type="search" id="person" placeholder="Search by name"></label>
+<label>Event<select id="eventPick"><option value="">All events</option></select></label>
+<label>Round<select id="roundPick"><option value="">All rounds</option></select></label>
+<label>Review<select id="statusPick"><option value="">All results</option><option value="video">Local video available</option></select></label>
+</form>
+<output id="count" aria-live="polite"></output>
+<div id="scroll" role="region" tabindex="0" aria-label="Scrollable swim results"><table aria-label="Nationals results and timing evidence"><thead><tr><th>Event</th><th>Swimmer</th><th>Round · Place</th><th>Finish</th><th>Review length</th><th>Gap</th><th>Evidence</th></tr></thead><tbody id="results"></tbody></table></div>
+<footer><button id="prev">Previous</button><small id="number"></small><button id="next">Next</button></footer>
+</main><script>
+const data=/*RESULTS*/
+const $=id=>document.getElementById(id)
+const eventLabel=r=>{const [,sex,d,s]=r[1].split('-');return r[0]+' · '+(sex==='F'?'Women':'Men')+' '+d+' '+(s==='MEDLEY'?'IM':s[0]+s.slice(1).toLowerCase())}
+const clock=t=>{const n=Math.round(t*100);return n<6000?t.toFixed(2):Math.floor(n/6000)+':'+(n%6000/100).toFixed(2).padStart(5,'0')}
+for(const [id,col] of [['eventPick',0],['roundPick',2],['statusPick',6]]){
+ const seen=new Set()
+ for(const r of data)if(!seen.has(r[col])){
+   $(id).add(new Option(col===0?eventLabel(r):r[col],r[col]))
+   seen.add(r[col])
+ }
+}
+let page=0
+function show(){
+ const query=$('person').value.toLowerCase().trim().split(/\s+/),status=$('statusPick').value
+ const rows=data.filter(r=>query.every(word=>r[4].toLowerCase().includes(word)) &&
+   (!$('eventPick').value||+$('eventPick').value===r[0]) && (!$('roundPick').value||$('roundPick').value===r[2]) &&
+   (!status||(status==='video'?r[13]:status===r[6])))
+ $('count').textContent=rows.length.toLocaleString('en-US')+' swims · '+rows.filter(r=>r[7]).length+' with a review length'
+ $('results').replaceChildren()
+ for(const r of rows.slice(page*40,page*40+40)){
+  const tr=$('results').insertRow()
+  for(const x of [eventLabel(r),r[4],r[2]+' · '+r[3],clock(r[5]),r[6]==='Check context'?r[7]+' · Check context':r[7]||r[6],r[7]?'+'+r[8].toFixed(3)+' s':'—'])tr.insertCell().textContent=x
+  const cell=tr.insertCell()
+  function link(text,url){const a=document.createElement('a');a.textContent=text;a.href=url;a.target='_blank';a.rel='noopener';cell.append(a)}
+  link('Sheet ↗',r[12])
+  if(r[13]&&location.protocol!=='file:'){cell.append(' · ');link('Video',r[13]==='Huggins'?'/':'/?final='+r[13])}
+ }
+ $('number').textContent=(page+1)+' / '+Math.max(1,Math.ceil(rows.length/40))
+ $('prev').disabled=page===0
+ $('next').disabled=40*(page+1)>=rows.length
+}
+$('filters').oninput=()=>{page=0;show()}
+for(const [id,step] of [['prev',-1],['next',1]])$(id).onclick=()=>{page+=step;show();$('filters').scrollIntoView()}
+show()
+</script></html>

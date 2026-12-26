@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>SwimmerVision · Race workspace</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M1 13 Q8 7 16 13 T31 13 M1 21 Q8 15 16 21 T31 21' stroke='%2331e2c1' fill='none' stroke-width='4'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <header>
+      <div class="shell">
+        <nav aria-label="Video tools">
+          <button class="active" data-tab="workspace">
+            <i data-lucide="panels-top-left"></i>Workspace</button
+          ><button data-tab="summary"><i data-lucide="chart-no-axes-column"></i>Race analysis</button
+          ><button data-tab="validation"><i data-lucide="shield-check"></i>Validation</button>
+          <button data-tab="broadcast"><i data-lucide="clapperboard"></i>Film library</button>
+        </nav>
+        <div class="actions">
+          <button id="export"><i data-lucide="download"></i>Export</button
+          ><button class="primary" id="upload"><i data-lucide="upload"></i>Import video</button>
+        </div>
+      </div>
+    </header>
+    <main class="shell">
+      <details id="raceFinder">
+        <summary>Find a swimmer or add a YouTube race</summary>
+        <form id="findFilm">
+          <label>Swimmer<input type="search" id="findName" placeholder="Full name" required maxlength="90"></label>
+          <label>YouTube link <small>(optional)</small><input type="url" id="findUrl" placeholder="Paste a race or timestamped link" maxlength="2048"></label>
+          <button class="primary" id="findAction">Search races</button>
+        </form>
+        <p id="findStatus" role="status"></p>
+        <div id="findResults"></div>
+      </details>
+      <section id="onlineReview" hidden></section>
+      <section class="heading">
+        <div>
+          <h1 id="title"></h1>
+          <span id="badge" class="raceOrigin"></span>
+        </div>
+        <div class="raceTools"><div id="details"></div><div class="racePicker"><select aria-label="Ranking category" id="division"><option value="F">Women</option><option value="M">Men</option></select><label id="smoothLabel" title="Stabilize the lane crop and inferred skeleton in replay. Measurements use the original track."><input type="checkbox" id="smoothReplay" checked> Smooth replay</label><button id="showReview">Race review ↓</button><button id="raceAtlas">Open rankings ↗</button><button type="button" id="paceToggle" aria-expanded="false" aria-controls="pacePanel">Pace lines</button></div></div>
+      </section>
+      <div id="notice" hidden></div>
+      <section id="broadcast" hidden>
+        <p><a href="/nationals-2026.html">2026 Nationals · Search all 34 events</a> · <a href="/nationals-2026.csv" download>Results CSV</a> · <a href="/nationals-lengths.csv" download>Length comparisons CSV</a></p>
+        <div id="nationalAvailability"><span role="status" id="nationalStatus">Checking local recordings…</span>
+          <button type="button" id="nationalRetry" hidden>Retry video check</button>
+        </div>
+        <details id="nationalsTests" hidden>
+          <summary>2026 Nationals · Race reviews and camera tests</summary>
+          <h2>Race reviews</h2>
+          <p>Open a championship final with published splits. Cue frames are estimated from the broadcast clock. The lane identifies the swimmer in the results. Check visibility before judging technique.</p>
+          <div id="timedFinals"></div>
+          <h2>Camera tests</h2>
+          <p>Open a local race at its mapped section. Check the dashed scale against the ropes or scrub to another shot. No swimmer or official time is assigned. Changes last for this tab.</p>
+          <div id="cameraTests"></div>
+        </details>
+        <div id="filmLibrary"></div>
+        <details id="localBroadcast"><summary>Local broadcast and clip tools</summary><div id="broadcastTools"></div></details>
+      </section>
+      <section id="workspace">
+        <div id="meetSource" hidden></div>
+        <section id="pacePanel" hidden aria-label="Pace lines">
+          <div class="paceChoices">
+            <strong id="paceEvent"></strong>
+            <label>A ━ <select id="paceA" aria-label="Solid pace line"><option value="">Compare race…</option></select></label>
+            <label>B ┄ <select id="paceB" aria-label="Dashed pace line"><option value="">Off</option></select></label>
+            <select id="paceStyle" aria-label="Pace line appearance">
+              <option value="white">Water · White</option>
+              <option value="gold">Water · Gold</option>
+              <option value="guide">Plain guide</option>
+            </select>
+            <select id="poolSide" aria-label="Automatic wall detection for the visible starting end" title="Use only if the starting end stays on this side of the picture and the red rope sections are 5 m">
+              <option value="">Auto walls off</option>
+              <option value="left">Start on left</option>
+              <option value="right">Start on right</option>
+            </select>
+            <button id="mapLane" aria-expanded="false" aria-controls="mapTools">Map lane</button>
+            <label><input type="checkbox" id="showScale"> Show scale</label>
+            <button id="paceJump" hidden>Next scale frame</button>
+            <button id="paceClear">Clear</button>
+          </div>
+          <div class="paceHelp">
+            <details><summary>Add race times</summary>
+              <form id="paceForm">
+                <input id="paceName" maxlength="70" placeholder="Race name" aria-label="Race name"/>
+                <input id="paceTimes" placeholder="Cumulative wall times or finish" aria-label="Cumulative times" />
+                <button type="submit">Save and show</button>
+                <button type="submit" id="saveVideoTime" title="Save the current video's marked times for use on another swim">Save video times</button>
+              </form>
+              <small>Enter seconds or m:ss.xx at equal distances, including the finish. Video times use your markers. Saved races stay in this browser.</small>
+            </details>
+            <span id="paceNote"></span><span id="paceStatus" role="status"></span>
+          </div>
+            <div id="paceStrip" hidden>
+              <span id="paceReadout"></span>
+              <div class="paceRail"><i id="currentTick"></i><i id="tickA"></i><i id="tickB"></i></div>
+            </div>
+          <form id="mapTools" hidden>
+            <div>
+              <button type="button" id="followSwimmer">Follow swimmer</button>
+              <button type="button" id="findPool">Find pool</button>
+              <button type="button" id="followCamera" hidden>Track camera</button>
+              <button type="button" id="resetMapPoints">Mark by hand</button>
+              <label>From (m) <input type="number" min="0" step="any" id="mapA" required></label>
+              <label>To (m) <input type="number" min="0" step="any" id="mapB" required></label>
+              <label><input type="checkbox" id="mapFixed"> Fixed camera</label>
+              <button type="button" id="undoMap">Undo</button>
+              <button type="button" id="removeMap">Clear shot</button>
+              <button type="button" id="cancelMap">Cancel</button>
+              <button id="applyMap" class="primary">Apply</button>
+            </div>
+            <div class="mapGuide">
+              <svg width="92" height="48" viewBox="0 0 92 48" aria-hidden="true">
+                <path d="M20 12H72" stroke="#64ffde" stroke-width="3"/>
+                <path d="M20 36H72" stroke="#ffce76" stroke-width="3"/>
+                <g font-size="15" font-weight="700" text-anchor="middle">
+                  <text x="10" y="17" fill="#64ffde">1</text><text x="82" y="17" fill="#64ffde">2</text>
+                  <text x="10" y="41" fill="#ffce76">3</text><text x="82" y="41" fill="#ffce76">4</text>
+                </g>
+              </svg>
+              <div>
+                <strong id="mapHint" role="status"></strong>
+                <p>Only pace lines need a scale. For a pan, mark the same two distances on each rope and turn off Fixed camera.</p>
+              </div>
+            </div>
+          </form>
+        </section>
+        <div class="viewMode"  role="group" aria-label="Camera layout">
+          <button data-mode="source" aria-pressed="true">Source</button>
+          <button data-mode="replay" aria-pressed="false">Replay</button>
+          <button data-mode="both" aria-pressed="false">Both</button>
+        </div>
+        <div class="raceDeck">
+        <div class="views" data-mode="source">
+          <div class="view" id="source">
+            <video id="video" aria-label="Race footage" playsinline muted preload="auto"></video>
+            <video id="other" aria-label="Synchronized second angle" playsinline muted preload="auto" hidden></video>
+            <svg id="overlay" viewBox="0 0 1000 562.5" tabindex="0" role="button" aria-label="Place cap or lane landmark" aria-describedby="pointHelp"></svg>
+            <span id="pointHelp" class="visuallyHidden">Use arrows to move, Shift with arrows for larger steps, Enter to place, Escape to cancel.</span>
+            <span id="pointPosition" class="visuallyHidden" role="status"></span>
+            <div class="cap">
+              <b><i data-lucide="video"></i>Source video</b>
+              <div>
+                <button type="button" id="autoPace" aria-pressed="true" title="Follow the swimmer automatically. Compare races in Pace lines.">Auto pace</button>
+                <button id="select" title="Select swimmer and calibrate">
+                  <i data-lucide="scan-line"></i><span>Track</span>
+                </button>
+                <button id="expandVideo" title="Full screen" aria-label="Full screen source video"><i data-lucide="maximize"></i></button>
+              </div>
+            </div>
+            <div class="foot"><span id="trackStatus"></span><output id="paceNow" aria-live="off" hidden></output><span id="frame"></span></div>
+            <div id="paceProgress" hidden aria-hidden="true"><i></i><i></i></div>
+            <div class="pickMsg" hidden></div>
+          </div>
+          <div class="view" id="replay">
+            <canvas id="focusView" aria-label="Swimmer follow crop. Verify identity in the original footage." width="960" height="540" hidden></canvas>
+            <div id="focusCap" class="cap" hidden>
+              <b><i data-lucide="scan-eye"></i><span id="focusName">Lane follow</span></b>
+              <div>
+                <label class="preset"
+                  ><select id="laneZoom" aria-label="Maximum lane zoom">
+                    <option value="2">Up to 2×</option>
+                    <option value="3" selected>Up to 3×</option>
+                    <option value="4">Up to 4×</option>
+                    <option value="5">Up to 5×</option>
+                  </select></label
+                >
+                <button id="show3d">3D replay</button
+                ><button id="fullFocus" title="Full screen" aria-label="Full screen lane replay"><i data-lucide="maximize"></i></button>
+              </div>
+            </div>
+            <div id="focusFoot" class="foot" hidden>
+              <span id="focusState"></span><span id="raceClock"></span>
+            </div>
+            <canvas id="stage" aria-label="3D replay from model estimates or simulated demo frames"></canvas>
+            <div id="gap" hidden>No supported pose at this frame</div>
+            <div class="cap">
+              <b><i data-lucide="box"></i>3D replay</b><button id="showFocus" hidden>Lane follow</button>
+              <div>
+                <label class="preset"
+                  ><i data-lucide="orbit"></i
+                  ><select id="preset" aria-label="Camera">
+                    <option>Orbit</option>
+                    <option>Above</option>
+                    <option>Below</option>
+                    <option>Side</option>
+                  </select></label
+                >
+                <button id="reset" title="Reset camera"><i data-lucide="rotate-ccw"></i></button
+                ><button id="expand3d" title="Full screen"><i data-lucide="maximize"></i></button>
+              </div>
+            </div>
+            <div class="foot">
+              <div id="layers"></div>
+              <button id="poseStatus" title="View per-joint confidence"></button>
+            </div>
+          </div>
+        </div>
+        <section id="breaststrokeReview" hidden aria-label="Breaststroke pullout at current frame">
+          <div><span id="pulloutLabel"></span><strong id="pulloutState"></strong><small id="pulloutEvidence"></small></div>
+          <div><span>Underwater time</span><strong id="pulloutTime"></strong><small id="pulloutTiming"></small></div>
+          <div><span>Underwater distance</span><strong id="pulloutDistance"></strong><small id="pulloutScale"></small></div>
+          <div><span>Push-off speed</span><strong id="pulloutSpeed"></strong><small id="pulloutWindow"></small></div>
+          <button id="pulloutJump" hidden type="button">
+            <span id="pulloutRange"></span><strong id="pulloutEstimate"></strong><small id="pulloutOrigin"></small>
+          </button>
+        </section>
+        <aside id="raceReadout" aria-label="Race at current frame">
+          <div><strong id="raceName"></strong><small id="raceMethod"></small></div>
+          <div><span>Race time</span><strong id="raceElapsed"></strong><small id="raceLength"></small></div>
+          <div><span>Last length</span><strong id="raceSplit"></strong><small id="splitSource"></small></div>
+          <div><span id="raceMap"></span><strong id="raceLead"></strong><small id="raceEvidence"></small></div>
+          <button id="reviewFrame" type="button">Check tracking</button>
+        </aside>
+        </div>
+        <div id="calibration" class="panel" hidden></div>
+        <div class="transport panel">
+          <div class="controls">
+            <div class="left">
+              <span id="time"></span><span class="muted">/</span><span id="duration" class="muted"></span>
+              <select id="rate" aria-label="Playback speed" title="Playback speed">
+                <option>0.25×</option>
+                <option>0.5×</option>
+                <option>0.75×</option>
+                <option selected>1×</option>
+                <option>1.5×</option>
+                <option>2×</option>
+              </select>
+            </div>
+            <div class="center">
+              <button id="prev" title="Previous event"><i data-lucide="skip-back"></i></button
+              ><button id="back" title="Previous frame (←)"><i data-lucide="step-back"></i></button
+              ><button class="primary" id="play" title="Play / pause (Space)" aria-label="Play video">
+                <i data-lucide="play"></i></button
+              ><button id="next" title="Next frame (→)"><i data-lucide="step-forward"></i></button
+              ><button id="forward" title="Next event"><i data-lucide="skip-forward"></i></button>
+            </div>
+            <div class="right">
+              <button id="loop"><i data-lucide="repeat-2"></i>Loop</button
+              ><button id="add"><i data-lucide="flag"></i>Add event</button>
+            </div>
+          </div>
+          <div id="timeline" role="slider" aria-label="Video timeline" aria-valuemin="0" tabindex="0">
+            <div id="interval"></div>
+            <div id="rail"><div></div></div>
+            <div id="markers"></div>
+            <div id="needle"></div>
+            <div id="ticks"></div>
+          </div>
+        </div>
+        <div id="shots" class="panel" hidden></div>
+        <div id="metrics" class="panel"></div>
+        <section class="panel report" id="videoReview">
+          <div class="sectionHeading"><h2>Race review</h2><button id="jumpReview">Review next frame</button></div>
+          <details id="quickSplits" hidden><summary>Within-length splits</summary><div></div></details>
+          <div id="autoReview"></div>
+          <details id="stereo" hidden></details>
+          <details id="rhythmPanel"><summary>Stroke rhythm by length</summary><div id="rhythmTable"></div></details>
+          <details id="diagnostics"><summary>Compare sections with archived swimmers</summary><div id="gaps"></div></details>
+        </section>
+        <div class="panel chart">
+          <div class="sectionHeading">
+            <h2>Race telemetry</h2>
+            <div class="legend">
+              <button id="showSpeed" class="lineKey">Speed</button
+              ><button id="showRate" class="lineKey purple">Stroke rate</button
+              ><select id="window" aria-label="Speed smoothing window" title="Speed smoothing window">
+                <option value=".32">0.32 s</option>
+                <option value=".64" selected>0.64 s</option>
+                <option value="1">1.00 s</option>
+              </select>
+            </div>
+          </div>
+          <div id="graph">
+            <svg></svg>
+            <div id="highlight"></div>
+            <div id="cursor"><span></span></div>
+            <output hidden></output>
+          </div>
+          <div id="chartNote"></div>
+        </div>
+        <div class="panel report" id="events"></div>
+      </section>
+      <section id="summary" hidden></section>
+      <section id="validation" hidden></section>
+      <footer>SwimmerVision · Local processing <button id="guide">Measurement guide</button></footer>
+    </main>
+    <dialog>
+      <div class="sectionHeading">
+        <h2></h2>
+        <button id="close" title="Close"><i data-lucide="x"></i></button>
+      </div>
+      <form id="form"></form>
+    </dialog>
+    <div id="busy" hidden><b></b></div>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="/app.js"></script>
+  <script type="module" src="/swim-nav.js"></script>
+  </body>
+</html>

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>3D studio · SwimmerVision</title>
+    <link rel="stylesheet" href="/studio.css">
+  </head>
+  <body>
+    <main class="studio">
+      <header class="studioHead">
+        <h1 id="eventTitle">3D studio</h1>
+        <span class="simTag">Simulated motion</span>
+        <a id="breastPreset" href="/technique.html?stroke=BREASTSTROKE&amp;course=LCM&amp;distance=200">200 m breaststroke</a>
+        <button id="save" aria-label="Export race GLB" title="Download the full simulated race as a GLB file">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+          Export GLB
+        </button>
+      </header>
+      <div id="message" role="status"></div>
+      <div class="timingDesk">
+        <section class="player" id="player" aria-label="Swimmer and playback">
+          <div class="cameraDesk">
+            <label class="cameraPicker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg>
+        <select id="camera" aria-label="Camera view">
+          <option>Side</option>
+          <option>Overhead</option>
+          <option>Underwater</option>
+          <option>Chase</option><option>Head on</option><option>Pool floor</option>
+          <option>Full pool</option>
+        </select>
+            </label>
+            <label class="toggle"><input type="checkbox" id="bones"> Skeleton</label>
+            <button id="homeView" title="Reset camera" aria-label="Reset camera">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a8 8 0 1 1 2 7M4 5v6h6"/></svg>
+            </button>
+            <button id="expand" title="Expand player" aria-label="Expand player" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
+            </button>
+          </div>
+          <div id="stage">
+            <canvas id="scene" tabindex="0" aria-label="Simulated swimmer. Drag or use arrow keys to rotate. Scroll, pinch or press plus or minus to zoom." aria-describedby="readout motionCue"></canvas>
+            <div class="hud"><b id="readout"></b><span id="info"></span></div>
+            <div class="motionLabel"><span id="cycleNow"></span><b id="motionCue"></b></div>
+          </div>
+          <div class="phaseRail" id="studioRail" aria-hidden="true"><i></i></div>
+          <div id="liveStroke" aria-label="Simulated length metrics" aria-live="off">
+            <span>To wall<b id="wallLeft"></b></span>
+            <span>Length clock<b id="lapClock"></b></span>
+            <span>To breakout · total<b id="breakClock"></b></span>
+            <span>Surface rate<b id="strokeRate"></b></span>
+          </div>
+          <div class="transport">
+            <div class="track">
+              <div id="splits" aria-hidden="true"></div>
+              <input id="time" type="range" min="0" value="0" step="0.001" aria-label="Simulation time">
+            </div>
+            <div class="buttons">
+              <button id="play" title="Space to play or pause">Play</button>
+              <button id="retreat" aria-label="Previous frame" title="Previous frame (left arrow)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14m12-14L8 12l10 7z"/></svg></button>
+              <button id="step" aria-label="Next frame" title="Next frame (right arrow)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 5l10 7-10 7z"/></svg></button>
+              <output id="clock" aria-live="off"></output>
+              <select id="rate" aria-label="Playback speed">
+                <option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+                <option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option>
+              </select>
+              <button id="surface">Jump to surface</button>
+              <button id="approach" title="See the final 1.6 seconds before this wall">Approach</button>
+              <button id="wall">Next wall</button>
+            </div>
+          </div>
+        </section>
+        <section class="setup" aria-label="Race setup">
+          <h2>Race setup</h2>
+          <div class="eventInputs">
+      <label
+        >Stroke
+        <select id="stroke">
+          <option>Freestyle</option>
+          <option>Breaststroke</option>
+          <option>Butterfly</option>
+          <option>Backstroke</option>
+          <option>Medley</option>
+        </select></label
+      >
+      <label
+        >Pool
+        <select id="course">
+          <option value="50">50 m</option>
+          <option value="25">25 m</option>
+        </select></label
+      >
+      <label
+        >Distance
+        <select id="distance"></select
+      ></label>
+      <label
+        >Finish time (s)
+        <input type="number" min="10" step=".01" id="seconds" value="62"
+      /></label>
+      <label
+        >Pacing
+        <select id="pacePlan">
+          <option value="even">Even lengths</option>
+          <option value="fast">Fast start</option>
+          <option value="build">Build speed</option>
+          <option value="close">Fast finish</option>
+        </select></label>
+
+          </div>
+          <div class="motionInputs">
+            <label>Stroke rate <output id="tempoOut"></output>
+              <input type="range" min="70" max="135" value="100" id="tempo">
+            </label>
+            <label>Breakout <output id="breakOut"></output>
+              <input type="range" min="3" max="14" value="8" step=".5" id="breakout">
+            </label>
+          </div>
+          <div class="lengthHeading"><h2>Lengths</h2><span>Split time</span></div>
+          <div id="laps"></div>
+        </section>
+      </div>
+      <div id="finalists" class="referenceDesk" hidden></div>
+      <p class="scope">Illustrative 3D model. The finish time is an input. Changing the stroke pattern cannot predict a faster swim. All angles, depths and phase timings are simulated.</p>
+      <details id="motionSources">
+        <summary>Review the model and its sources</summary>
+        <p>Use 0.25× playback to inspect a stroke. Choose Approach for the wall sequence or a length button to see the start or push-off. The coaching references below describe movement patterns. No athlete measurements were used to set the joint angles.</p>
+        <ul>
+          <li><a href="https://www.usms.org/fitness-and-training/articles-and-videos/articles/how-to-swim-freestyle-in-the-pool-or-open-water">Freestyle catch</a> · Follow the elbow and wrist from the side.</li>
+          <li><a href="https://www.usms.org/fitness-and-training/articles-and-videos/articles/master-backstroke">Backstroke recovery</a> · Look for alternating arms and a steady head.</li>
+          <li><a href="https://www.usms.org/fitness-and-training/guides/breaststroke/timing">Breaststroke timing</a> · Compare the insweep with the leg recovery and glide.</li>
+          <li><a href="https://www.usms.org/fitness-and-training/articles-and-videos/articles/master-butterfly">Butterfly rhythm</a> · Check two kicks per arm cycle and the paired recovery.</li>
+        </ul>
+        <p>Source group · U.S. Masters Swimming. One generic body and one example per stroke. Starts, wall contacts, hand rotation and underwater paths are simplified. The model omits a breaststroke pullout when less than 1.85 s remains after the glide. That threshold is an animation choice. The lap clock and camera framing do not measure body displacement.</p>
+      </details>
+    <details id="experiments">
+      <summary>Compare technique settings</summary>
+      <p>Pin a baseline, then adjust one variable and scrub the same race clock. Roll and kick beats affect freestyle and backstroke. The finish time stays fixed. Changing race or pacing resets the baseline.</p>
+      <div class="experimentGrid"><div class="dials">
+        <label>Shoulder roll ° <output id="shoulderRollValue"></output><input type="range" id="shoulderRoll" min="0" max="60" value="30"></label>
+        <label>Hip roll ° <output id="hipRollValue"></output><input type="range" id="hipRoll" min="0" max="45" value="12"></label>
+        <label>Hip lag % cycle <output id="hipLagValue"></output><input type="range" id="hipLag" min="-20" max="20" value="0"></label>
+        <label>Kick beats <output id="beatsValue"></output><select id="beats"><option>2</option><option>4</option><option selected>6</option></select></label>
+        <label>Underwater Hz <output id="underwaterHzValue"></output><input type="range" id="underwaterHz" min="1" max="3.5" step=".1" value="2"></label>
+      <div class="row"><button id="pin">Pin baseline</button><button id="neutral">Reset controls</button><button id="jointCSV">Simulated angles CSV · 60 Hz</button></div>
+      </div><table><thead><tr><th>Model</th><th>Baseline</th><th>Current</th></tr></thead><tbody></tbody></table></div>
+      <small>Roll is relative to the model’s neutral posture. Limb angles use 180° for a straight joint. Sampling at 60 Hz adds simulated points only. These controls do not predict performance.</small>
+    </details>
+    <details id="jointReview"></details>
+
+    </main>
+    <script type="module" src="/simulate.js"></script>
+    <script type="module" src="/swim-nav.js"></script>
+  </body>
+</html>

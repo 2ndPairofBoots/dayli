@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stroke lab · SwimmerVision</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: #07111f;
+        color: #edf5ff;
+        max-width: 1150px;
+        margin: auto;
+        padding: 24px;
+        font:
+          14px/1.6 "Barlow",
+          system-ui;
+        font-variant-numeric: tabular-nums;
+      }
+      nav,
+      .row {
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      nav {
+        justify-content: space-between;
+        padding-bottom: 18px;
+        border-bottom: 1px solid #274058;
+      }
+      a,
+      b,
+      output {
+        color: #58efd2;
+        text-decoration: none;
+      }
+      h1 {
+        font-size: clamp(24px, 4vw, 38px);
+        margin: 24px 0 2px;
+        letter-spacing: -0.04em;
+      }
+      h2 {
+        margin-top: 36px;
+      }
+      p,
+      small {
+        color: #b0bfd4;
+      }
+      section {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+        margin: 16px 0;
+      }
+      article {
+        min-width: 0;
+        background: #0e1e32;
+        padding: 16px;
+        border-radius: 14px;
+        border: 1px solid #233e57;
+      }
+      button,
+      select {
+        font: inherit;
+        background: #132c46;
+        color: inherit;
+        padding: 8px 12px;
+        border: 1px solid #385570;
+        border-radius: 8px;
+        max-width: 100%;
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: #58efd2;
+      }
+      input {
+        accent-color: #58efd2;
+      }
+      input[type="range"] {
+        min-width: 160px;
+        flex: 1;
+      }
+      canvas {
+        width: 100%;
+        aspect-ratio: 16/9;
+        border-radius: 9px;
+        background: #06111c;
+        display: block;
+        margin: 14px 0;
+        touch-action: none;
+      }
+      #notice {
+        color: #ffbf74;
+      }
+      #phaseTitle {
+        min-width: 80px;
+      }
+      #poseInfo {
+        color: #ffd397;
+      }
+      #pair canvas { touch-action: pan-y; }
+      #reviewCue { border-left: 3px solid #58efd2; padding-left: 12px; }
+      #pair p, #poseInfo, #delta, #reviewCue { overflow-wrap: anywhere; }
+      #model[hidden] { display: none; }
+      .labTitle a, #pair a, #open, #exportPose { text-decoration: underline; text-underline-offset: 3px; }
+      :where(button,input,select,a,summary):focus-visible { outline: 3px solid #8ef6e4; outline-offset: 3px; }
+      @media (max-width: 720px) {
+        section {
+          grid-template-columns: 1fr;
+        }
+        body {
+          padding: 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main aria-label="Stroke lab">
+    <div class="labTitle"><h1>Stroke lab</h1><a href="/huggins-strokes.csv" download>Export 63 cycles ↓</a></div>
+    <b>Maddy Huggins · 200 m breaststroke · US Nationals · Lane 6</b>
+    <p id="notice" role="status">Checking local recording…</p>
+    <div class="labTitle cycleHeading">
+      <h2>Cycle timing</h2>
+      <label
+      ><input type="checkbox" id="align" /> Mirror leftward footage to compare
+      direction</label
+    >
+    </div>
+    <div class="cycleComparison">
+    <div class="row cycleTransport">
+      <button id="prev" aria-label="Previous phase">− 2%</button
+      ><input
+        type="range"
+        min="0"
+        max="100"
+        value="25"
+        id="phase"
+        aria-label="Cycle phase"
+      /><button id="next" aria-label="Next phase">+ 2%</button
+      ><output id="phaseTitle"></output>
+    </div>
+      <section id="pair"></section>
+    </div>
+    <p id="delta" role="status"></p>
+    <p id="reviewCue"></p>
+    <div id="finalists" class="referenceDesk" hidden></div>
+    <div class="labTitle">
+      <h2>Stroke rate across the race</h2>
+      <label>Send selected bar to <select id="cycleTarget">
+        <option value="0">A · First cycle</option><option value="1">B · Second cycle</option>
+      </select></label>
+    </div>
+    <p>Rate proxy from estimated cap peaks in one swim. Each bar covers a reviewed cycle within one camera shot. A dot marks visible leg spread. Camera cuts and gaps are excluded. Use the cycle menus above as a keyboard alternative.</p>
+    <div id="lengths" class="row"></div>
+    <details class="labMethod">
+      <summary>How cycles and kick timing are measured</summary>
+      <p id="sampleInfo"></p>
+      <p>Cycles run from one estimated cap peak to the next. Both clips show the same percentage of the selected cycle. The crop follows the review area and can include estimated positions.</p>
+      <p>Ten cycles have distance estimates from pool markings. The ranges show sensitivity to marker placement. Kick timing refers to visible leg spread after a cap peak.</p>
+    </details>
+    <details class="labMethod">
+    <summary>Full-race pose coverage and source frames</summary>
+    <p id="screenInfo"></p>
+    <div class="row">
+      <a href="/huggins-pose-coverage.csv" download>Frame audit CSV ↓</a
+      ><a
+        href="/technique.html?stroke=BREASTSTROKE&amp;distance=200&amp;course=LCM"
+        >Explore a simulated breaststroke race ↗</a
+      >
+    </div>
+      <div id="shotList"></div>
+    </details>
+    <div class="labTitle"><h2>Check joint positions</h2>
+      <a href="/technique.html?stroke=BREASTSTROKE&amp;distance=200&amp;course=LCM">Open 3D studio ↗</a>
+    </div>
+    <p id="agreement"></p>
+    <details class="labMethod">
+    <summary>What the camera can’t verify</summary>
+    <p>The refined overlay checks shoulder, wrist and knee positions at 1280 × 720. It combines mirrored crops, corrects swapped body sides in a prone overhead view and checks motion against up to two frames either side. Missing estimates count as misses. Rejected examples are excluded. The model on the right and the JSON remain single-pass estimates.</p>
+    <p id="poseInfo">
+      Experimental single-camera model · Eight separate frames from one swimmer.
+      Depth and joint angles are withheld because no synchronized second view validates them.
+      The model illustration is for checking errors against the video only.
+    </p>
+    <p>
+      <strong>High scores can still misplace a joint.</strong>
+      On this recording, two near-shoulder estimates differed from one reviewer’s
+      marks by 48 and 22 pixels at 1280 × 720, despite scores near 1.
+      Check <a href="/?frame=4044">frame 4044</a> and
+      <a href="/?frame=4620">frame 4620</a> in the original video.
+      These two side views cannot establish accuracy for other swimmers or views.
+    </p>
+    </details>
+    <div class="row">
+      <select id="pick" aria-label="Overhead frame"></select
+      ><button id="reset">Reset view</button
+      ><label><input type="checkbox" id="marks" checked /> Show points</label
+      ><label><input type="checkbox" id="refine" checked /> Refine 2D</label
+      ><label><input type="checkbox" id="body" /> Show model surface</label
+      ><a id="exportPose" download="huggins-pose-estimates.json"
+        >Screened 2D estimates JSON ↓</a
+      >
+    </div>
+    <section id="jointPair">
+      <article>
+        <b>Reviewer ○</b> &nbsp; <strong id="estimateLabel" style="color:#ffaf45"></strong
+        ><canvas id="still" width="704" height="396" aria-label="Selected overhead frame"></canvas
+        ><p id="jointErrors"></p><a id="open">Open full frame ↗</a>
+      </article>
+      <article>
+        <b>Single-pass model · unverified depth</b>
+        <canvas id="model" aria-label="Experimental single-view pose with inferred geometry. Drag to rotate."></canvas>
+        <p id="caution" role="status" style="color: #ffd397"></p>
+        <div id="angles"></div>
+      </article>
+    </section>
+    <p>
+      Green and amber dots indicate joint scores of at least 0.8 and below 0.8
+      respectively. A high score can still place the limb incorrectly.
+      Model coordinates are hip-relative. The download omits rejected frames,
+      the frame with a known hand error, depth and points scoring below 0.8.
+      No poses are interpolated.
+    </p>
+    </main>
+    <script type="module" src="/lab.js"></script>
+  <script type="module" src="/swim-nav.js"></script>
+  </body>
+</html>

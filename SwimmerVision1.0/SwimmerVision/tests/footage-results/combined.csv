@@ -1,0 +1,11 @@
+version,source,start,frames,cap,lane,maps,first_px,middle_px,last_px
+before,Q0ucL36rhqw,1836,29,15,15,14,1.75,1.95,
+before,erf9ideKeAA,949,29,29,29,29,2.0,4.8,4.52
+before,B-D-4L6K-Jk,3216,29,11,11,11,2.02,,
+before,8Bldx6ABliE,9326,29,29,15,12,3.47,,
+before,nationals,3416,29,10,6,0,,,
+after,Q0ucL36rhqw,1836,29,4,4,4,1.71,,
+after,erf9ideKeAA,949,29,29,29,16,2.0,4.8,
+after,B-D-4L6K-Jk,3216,29,7,7,7,2.02,,
+after,8Bldx6ABliE,9326,29,29,15,12,3.47,,
+after,nationals,3416,29,11,7,1,,,
